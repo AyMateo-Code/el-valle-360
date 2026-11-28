@@ -1,27 +1,6 @@
-(() => {
-  const board = document.querySelector('#station-tickets');
-  if (!board) return;
-  const csrf = document.body.dataset.csrf;
-  const node = (tag, value) => { const element = document.createElement(tag); element.textContent = value; return element; };
-  async function request(path, method = 'GET', body) {
-    const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrf }, body: body ? JSON.stringify(body) : undefined });
-    const data = response.status === 204 ? null : await response.json();
-    if (!response.ok) throw new Error(data.error);
-    return data;
-  }
-  async function render() {
-    try {
-      const tickets = await request('/api/tickets'); board.replaceChildren();
-      if (!tickets.length) { board.textContent = 'No hay comandas pendientes para esta estación.'; return; }
-      tickets.forEach((ticket) => {
-        const card = document.createElement('article'); card.className = 'station-ticket';
-        card.append(node('h3', ticket.visible_number), node('p', `${ticket.quantity} × ${ticket.name}`), node('p', ticket.status));
-        const button = node('button', ticket.status === 'pendiente' ? 'Iniciar preparación' : 'Marcar listo');
-        button.className = 'button button--primary'; button.type = 'button';
-        button.addEventListener('click', async () => { await request(`/api/tickets/${ticket.id}`, 'PATCH', { status: ticket.status === 'pendiente' ? 'en_preparacion' : 'listo' }); render(); });
-        card.append(button); board.append(card);
-      });
-    } catch (error) { board.textContent = error.message; }
-  }
-  render();
-})();
+(() => { const csrf=document.body.dataset.csrf, q=s=>document.querySelector(s), money=n=>`Bs ${Number(n||0).toFixed(2)}`; let account=null, cart=[];
+const api=async(p,m='GET',b)=>{const r=await fetch(p,{method:m,headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:b?JSON.stringify(b):undefined});const d=r.status===204?null:await r.json();if(!r.ok)throw Error(d.error);return d};
+const el=(t,x)=>{const e=document.createElement(t);e.textContent=x;return e};
+async function waiter(){const tables=q('#waiter-tables');if(!tables)return;const draw=()=>{q('#waiter-cart').replaceChildren(...cart.map(i=>el('p',`${i.quantity} × ${i.name} · ${money(i.price*i.quantity)}`)));q('#selected-account').textContent=account?`Cuenta activa: ${account.id.slice(0,8)}`:'Selecciona una mesa.'};const load=async()=>{tables.replaceChildren();for(const t of await api('/api/tables')){const b=el('button',`Mesa ${t.label} · ${t.account_status||'Libre'}`);b.className='menu-product';b.onclick=async()=>{account=await api('/api/accounts','POST',{service_mode:'mesa',table_id:t.id});draw()};tables.append(b)}};q('#takeaway').onclick=async()=>{account=await api('/api/accounts','POST',{service_mode:'para_llevar'});draw()};document.querySelectorAll('[data-product]').forEach(b=>b.onclick=()=>{let i=cart.find(x=>x.product_id===b.dataset.product);if(i)i.quantity++;else cart.push({product_id:b.dataset.product,name:b.textContent.split(' · ')[0],price:b.dataset.price,quantity:1});draw()});q('#waiter-confirm').onclick=async()=>{if(!account||!cart.length)return;await api('/api/orders','POST',{visible_number:`M-${Date.now()}`,service_mode:account.table_id?'mesa':'para_llevar',table_number:account.table_id||null,account_id:account.id,note:q('#waiter-note').value,items:cart.map(({product_id,quantity})=>({product_id,quantity})),idempotency_key:crypto.randomUUID()});cart=[];draw()};await load();draw()}
+async function station(){const b=q('#station-tickets');if(!b)return;try{b.replaceChildren();for(const t of await api('/api/tickets')){const c=el('article',`${t.visible_number} · ${t.quantity} × ${t.name} · ${t.status}`);c.className='station-ticket';const x=el('button',t.status==='pendiente'?'Preparar':'Listo');x.className='button button--primary';x.onclick=async()=>{await api(`/api/tickets/${t.id}`,'PATCH',{status:t.status==='pendiente'?'en_preparacion':'listo'});station()};c.append(x);b.append(c)}}catch(e){b.textContent=e.message}}
+async function cashier(){const b=q('#cashier-accounts');if(!b)return;b.replaceChildren(...(await api('/api/accounts')).filter(a=>a.status==='pendiente_cobro').map(a=>el('article',`${a.table_label?`Mesa ${a.table_label}`:'Para llevar'} · ${money(a.total)} · pendiente de cobro`)))} waiter();station();cashier();setInterval(()=>{station();cashier()},4000)})();

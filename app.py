@@ -3,9 +3,9 @@ import sqlite3
 from functools import wraps
 from pathlib import Path
 
-from el_valle.auth import authenticate, create_session, current_session, revoke_session
+from el_valle.auth import authenticate, configure_demo_users, create_session, current_session, revoke_session
 from el_valle.database import connect, initialize
-from el_valle.seed import seed_official_data
+from el_valle.seed import seed_demo_tables, seed_official_data
 from el_valle.service import BusinessError, RestaurantService
 
 PROJECT_DIR = Path(__file__).parent
@@ -29,7 +29,8 @@ def create_app(configuration=None):
     if configuration: application.config.update(configuration)
     application.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE='Lax')
     connection = connect(application.config['DATABASE']); initialize(connection)
-    if application.config['EL_VALLE_MODE'] == 'demo': seed_official_data(connection)
+    if application.config['EL_VALLE_MODE'] == 'demo':
+        seed_official_data(connection); seed_demo_tables(connection); configure_demo_users(connection)
     connection.close()
 
     def service():
@@ -126,12 +127,37 @@ def create_app(configuration=None):
         if forced and station not in (None, '', forced): return error('La estación solicitada no está autorizada.', 403)
         return jsonify(service().kitchen_tickets(forced or station))
 
+    @application.get('/api/tables')
+    @require('ADMIN', 'WAITER')
+    def tables(): return jsonify(service().tables())
+
+    @application.post('/api/accounts')
+    @require('ADMIN', 'WAITER')
+    @csrf
+    def open_account():
+        payload = request.get_json(force=True)
+        try: result = service().open_account(payload['service_mode'], g.user['username'], payload.get('table_id'))
+        except (BusinessError, KeyError, ValueError) as exc: return error(str(exc), 400)
+        return jsonify(result), 201
+
+    @application.get('/api/accounts')
+    @require('ADMIN', 'WAITER', 'CASHIER')
+    def accounts(): return jsonify(service().accounts(g.user['username'] if g.user['role'] == 'WAITER' else None))
+
+    @application.post('/api/accounts/<account_id>/request-payment')
+    @require('WAITER')
+    @csrf
+    def request_payment(account_id):
+        try: service().request_payment(account_id, g.user['username'])
+        except BusinessError as exc: return error(str(exc), 400)
+        return '', 204
+
     @application.post('/api/orders')
     @require('ADMIN', 'WAITER')
     @csrf
     def order():
         payload = request.get_json(force=True)
-        try: result = service().place_order(payload['visible_number'], payload['service_mode'], payload['items'], payload['idempotency_key'], payload.get('table_number'), g.user['username'])
+        try: result = service().place_order(payload['visible_number'], payload['service_mode'], payload['items'], payload['idempotency_key'], payload.get('table_number'), g.user['username'], payload.get('account_id'), payload.get('note'))
         except (BusinessError, KeyError, ValueError) as exc: return error(str(exc), 400)
         return jsonify(result), 201
 

@@ -42,6 +42,18 @@ def provision_demo_users(connection):
     return created
 
 
+def configure_demo_users(connection):
+    """MVP-only fixed credentials; never call this in production."""
+    accounts = {'admin': 'ADMIN', 'mesero': 'WAITER', 'cocina': 'KITCHEN', 'barra': 'BAR', 'caja': 'CASHIER'}
+    for username, role in accounts.items():
+        row = connection.execute('SELECT id FROM users WHERE username = ?', (username,)).fetchone()
+        if row:
+            connection.execute('UPDATE users SET password_hash = ?, role = ?, active = 1 WHERE id = ?', (generate_password_hash('123'), role, row['id']))
+        else:
+            create_user(connection, username, '123', role)
+    connection.commit()
+
+
 def _locked(connection, username, remote_addr):
     since = (now() - timedelta(minutes=LOGIN_WINDOW_MINUTES)).isoformat()
     return connection.execute(

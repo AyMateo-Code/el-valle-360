@@ -108,7 +108,7 @@ class RestaurantService:
             result.append(item)
         return result
 
-    def place_order(self, visible_number, service_mode, items, idempotency_key, table_number=None, actor='mesero'):
+    def place_order(self, visible_number, service_mode, items, idempotency_key, table_number=None, actor='mesero', account_id=None, note=None):
         if service_mode not in ('mesa', 'para_llevar'):
             raise BusinessError('Modalidad inválida.')
         if not items:
@@ -136,7 +136,7 @@ class RestaurantService:
                     raise BusinessError('Stock insuficiente de ' + stock['name'] + '.')
             order_id = str(uuid4())
             total = sum((Decimal(product['sale_price']) * quantity for product, quantity in product_rows), Decimal('0'))
-            self.connection.execute('INSERT INTO orders (id, visible_number, service_mode, table_number, total, idempotency_key, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)', (order_id, visible_number, service_mode, table_number, str(money(total)), idempotency_key, now()))
+            self.connection.execute('INSERT INTO orders (id, visible_number, service_mode, table_number, total, idempotency_key, created_at, account_id, waiter_username, order_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', (order_id, visible_number, service_mode, table_number, str(money(total)), idempotency_key, now(), account_id, actor, note))
             stations = set()
             for product, quantity in product_rows:
                 item_cost = self.product_cost(product['id'], service_mode == 'para_llevar' and product['category'] == 'plato')
@@ -152,6 +152,39 @@ class RestaurantService:
             self.connection.execute('ROLLBACK')
             raise
         return self.order_summary(order_id)
+
+    def tables(self):
+        return [dict(row) for row in self.connection.execute('''SELECT t.id, t.label, t.active, a.id AS account_id, a.status AS account_status,
+            COALESCE(SUM(o.total), 0) AS account_total FROM restaurant_tables t LEFT JOIN accounts a ON a.table_id = t.id AND a.status IN ('abierta','pendiente_cobro')
+            LEFT JOIN orders o ON o.account_id = a.id GROUP BY t.id ORDER BY CAST(t.label AS INTEGER), t.label''')]
+
+    def open_account(self, service_mode, waiter_username, table_id=None):
+        if service_mode not in ('mesa', 'para_llevar'): raise BusinessError('Modalidad inválida.')
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            if service_mode == 'mesa':
+                table = self.connection.execute('SELECT id, label FROM restaurant_tables WHERE id = ? AND active = 1', (table_id,)).fetchone()
+                if table is None: raise BusinessError('Mesa inexistente o inactiva.')
+                existing = self.connection.execute("SELECT id, status FROM accounts WHERE table_id = ? AND status IN ('abierta','pendiente_cobro')", (table_id,)).fetchone()
+                if existing: self.connection.execute('COMMIT'); return dict(existing, reused=True, table_id=table_id)
+            account_id = str(uuid4())
+            self.connection.execute('INSERT INTO accounts (id, table_id, service_mode, waiter_username, created_at) VALUES (?, ?, ?, ?, ?)', (account_id, table_id if service_mode == 'mesa' else None, service_mode, waiter_username, now()))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'id': account_id, 'status': 'abierta', 'reused': False, 'table_id': table_id if service_mode == 'mesa' else None}
+
+    def accounts(self, waiter_username=None):
+        where, args = ("WHERE a.waiter_username = ?", (waiter_username,)) if waiter_username else ('', ())
+        return [dict(row) for row in self.connection.execute(f'''SELECT a.*, t.label AS table_label, COALESCE(SUM(o.total), 0) AS total
+            FROM accounts a LEFT JOIN restaurant_tables t ON t.id = a.table_id LEFT JOIN orders o ON o.account_id = a.id {where}
+            GROUP BY a.id ORDER BY a.created_at DESC''', args)]
+
+    def request_payment(self, account_id, waiter_username):
+        with self.connection:
+            row = self.connection.execute("SELECT id FROM accounts WHERE id = ? AND waiter_username = ? AND status = 'abierta'", (account_id, waiter_username)).fetchone()
+            if row is None: raise BusinessError('Cuenta no disponible para solicitar cobro.')
+            self.connection.execute("UPDATE accounts SET status = 'pendiente_cobro', payment_requested_at = ? WHERE id = ?", (now(), account_id))
 
     def order_summary(self, order_id):
         order = self.connection.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()

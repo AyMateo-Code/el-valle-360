@@ -52,3 +52,8 @@ def seed_official_data(connection):
         'INSERT INTO supplier_prices (ingredient_id, supplier_id, unit_cost, effective_at, note) VALUES (?, ?, ?, ?, ?)',
         [('INS-01', 'PROV-01', '0.0460', '2026-11-06', 'Inicio de mes'), ('INS-01', 'PROV-01', '0.0480', '2026-11-13', 'Precio inicial del escenario')],
     )
+
+
+def seed_demo_tables(connection):
+    connection.executemany('INSERT OR IGNORE INTO restaurant_tables (label) VALUES (?)', [(str(number),) for number in range(1, 13)])
+    connection.commit()
