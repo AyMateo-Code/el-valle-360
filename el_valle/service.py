@@ -205,7 +205,14 @@ class RestaurantService:
         try:
             existing = self.connection.execute('SELECT * FROM payments WHERE idempotency_key = ?', (idempotency_key,)).fetchone()
             if existing: self.connection.execute('COMMIT'); return dict(existing)
-            account = self.connection.execute("SELECT COALESCE(SUM(total), 0) AS total FROM accounts a LEFT JOIN orders o ON o.account_id=a.id WHERE a.id=? AND a.status='pendiente_cobro'", (account_id,)).fetchone()
+            # An aggregate without GROUP BY always returns one row, even when the
+            # account does not exist.  Keep the account identity in the query so
+            # an unknown or already-paid account cannot become a zero-value
+            # payment record.
+            account = self.connection.execute("""SELECT a.id, COALESCE(SUM(o.total), 0) AS total
+                FROM accounts a LEFT JOIN orders o ON o.account_id = a.id
+                WHERE a.id = ? AND a.status = 'pendiente_cobro'
+                GROUP BY a.id""", (account_id,)).fetchone()
             shift = self.connection.execute("SELECT id FROM cash_shifts WHERE id=? AND cashier_username=? AND status='abierta'", (shift_id, cashier_username)).fetchone()
             if shift is None or account is None: raise BusinessError('Cuenta o turno no disponible.')
             total, received = money(account['total']), money(received_amount)

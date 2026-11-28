@@ -5,6 +5,8 @@ from pathlib import Path
 
 from el_valle.auth import authenticate, configure_demo_users, create_session, current_session, revoke_session
 from el_valle.database import connect, initialize
+from el_valle.intelligence import demand_baseline, inventory_alerts, profitability_simulation, purchase_recommendations
+from el_valle.intelligence_ml import synthetic_intelligence_demo
 from el_valle.seed import seed_demo_tables, seed_official_data
 from el_valle.service import BusinessError, RestaurantService
 
@@ -109,6 +111,65 @@ def create_app(configuration=None):
     @application.get('/api/variances')
     @require('ADMIN')
     def variances(): return jsonify(service().variance_candidates())
+
+    def intelligence_horizon():
+        horizon = request.args.get('horizon', default=7, type=int)
+        if horizon not in {1, 7, 30}:
+            raise ValueError('El horizonte debe ser 1, 7 o 30 días.')
+        return horizon
+
+    @application.get('/api/intelligence/alerts')
+    @require('ADMIN')
+    def intelligence_alerts():
+        return jsonify({'alerts': inventory_alerts(service().connection), 'method': 'Reglas deterministas explicables.', 'writes_data': False})
+
+    @application.get('/api/intelligence/demand')
+    @require('ADMIN')
+    def intelligence_demand():
+        try:
+            horizon = intelligence_horizon()
+        except ValueError as exc:
+            return error(str(exc), 400)
+        return jsonify({'horizon_days': horizon, 'forecasts': demand_baseline(service().connection, horizon), 'writes_data': False})
+
+    @application.get('/api/intelligence/purchases')
+    @require('ADMIN')
+    def intelligence_purchases():
+        try:
+            horizon = intelligence_horizon()
+        except ValueError as exc:
+            return error(str(exc), 400)
+        return jsonify({'horizon_days': horizon, 'recommendations': purchase_recommendations(service().connection, horizon), 'writes_data': False})
+
+    @application.get('/api/intelligence/profitability')
+    @require('ADMIN')
+    def intelligence_profitability():
+        try:
+            product_id = request.args.get('product_id', '').strip()
+            if not product_id:
+                raise ValueError('Selecciona un producto.')
+            ingredient_id = request.args.get('ingredient_id', '').strip() or None
+            unit_cost = request.args.get('simulated_unit_cost', default=None, type=float)
+            sale_price = request.args.get('simulated_sale_price', default=None, type=float)
+            target_margin = request.args.get('target_margin', default=None, type=float)
+            if unit_cost is not None and not ingredient_id:
+                raise ValueError('Selecciona el insumo al simular un costo unitario.')
+            if (unit_cost is not None and unit_cost < 0) or (sale_price is not None and sale_price < 0):
+                raise ValueError('El costo y el precio simulado no pueden ser negativos.')
+            if target_margin is not None and not 0 <= target_margin < 100:
+                raise ValueError('El margen objetivo debe estar entre 0 y 99,99.')
+            result = profitability_simulation(service().connection, product_id, ingredient_id, unit_cost, sale_price, target_margin)
+        except (ValueError, ArithmeticError) as exc:
+            return error(str(exc), 400)
+        return jsonify({**result, 'writes_data': False})
+
+    @application.get('/api/intelligence/synthetic-demo')
+    @require('ADMIN')
+    def intelligence_synthetic_demo():
+        days = request.args.get('days', default=90, type=int)
+        if days not in {30, 60, 90}:
+            return error('El escenario sintético admite 30, 60 o 90 días.', 400)
+        return jsonify(synthetic_intelligence_demo(days=days))
 
     @application.get('/api/counts')
     @require('ADMIN')
