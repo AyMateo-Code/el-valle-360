@@ -16,7 +16,11 @@ def load_configuration():
     if mode not in {'demo', 'production'}:
         raise RuntimeError('EL_VALLE_MODE debe ser "demo" o "production".')
     database = Path(os.environ.get('EL_VALLE_DATABASE', str(DEFAULT_DATABASE))).expanduser()
-    return {'EL_VALLE_MODE': mode, 'DATABASE': database}
+    return {
+        'EL_VALLE_MODE': mode,
+        'DATABASE': database,
+        'ALLOW_SENSITIVE_WRITES': os.environ.get('EL_VALLE_ALLOW_SENSITIVE_WRITES', '').strip().lower() == 'true',
+    }
 
 
 def create_app():
@@ -60,6 +64,25 @@ def create_app():
     @application.get('/api/variances')
     def variances():
         return jsonify(service().variance_candidates())
+
+    @application.get('/api/counts')
+    def counts():
+        allowed_statuses = {'pendiente_revision', 'revisado', 'conciliado', 'rechazado'}
+        allowed_types = {'faltante', 'excedente', 'coincidencia'}
+        status = request.args.get('status')
+        difference_type = request.args.get('difference_type')
+        if status and status not in allowed_statuses:
+            return jsonify({'error': 'Estado de conteo inválido.'}), 400
+        if difference_type and difference_type not in allowed_types:
+            return jsonify({'error': 'Tipo de diferencia inválido.'}), 400
+        return jsonify(service().count_records(status, difference_type, request.args.get('ingredient_id')))
+
+    @application.get('/api/counts/<int:count_id>')
+    def count_detail(count_id):
+        try:
+            return jsonify(service().count_detail(count_id))
+        except BusinessError as error:
+            return jsonify({'error': str(error)}), 404
 
     @application.get('/api/tickets')
     def tickets():
@@ -123,6 +146,8 @@ def create_app():
 
     @application.post('/api/counts/<int:count_id>/reconcile')
     def reconcile_count(count_id):
+        if not application.config['ALLOW_SENSITIVE_WRITES']:
+            return jsonify({'error': 'La conciliación está bloqueada hasta contar con autenticación y permisos reales.'}), 403
         payload = request.get_json(force=True)
         try:
             result = service().reconcile_count(
@@ -154,6 +179,8 @@ def create_app():
 
     @application.post('/api/authorizations')
     def authorize():
+        if not application.config['ALLOW_SENSITIVE_WRITES']:
+            return jsonify({'error': 'Las autorizaciones están bloqueadas hasta contar con autenticación y permisos reales.'}), 403
         payload = request.get_json(force=True)
         try:
             result = service().authorize_sensitive_action(

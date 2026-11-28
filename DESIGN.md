@@ -48,6 +48,7 @@ La implementación usa superficies blancas y bordes neutros para concentrar el c
 - Cocina y barra agrupan comandas reales por estación, muestran sus líneas y avanzan únicamente los estados admitidos.
 - Inventario permite búsqueda local sobre los datos de la API con cifras tabulares.
 - Compras, conteos, merma y costos conservan las operaciones existentes en una zona de control explícita.
+- Conciliación muestra el flujo teórico → físico → diferencia → revisión → autorización, con detalle de evidencia y acciones de ajuste bloqueadas explícitamente hasta contar con identidad real.
 
 ### Punto de venta
 

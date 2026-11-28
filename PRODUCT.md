@@ -34,7 +34,7 @@ Demostrar el caso oficial reproducible: actualizar el precio de carne, ingresar 
 - Comandas separadas por estación y estados de preparación.
 - Movimientos por consumo, compra, merma y ajuste conciliado.
 - Historial de precio de proveedor y costos de receta.
-- Conteo físico, diferencia económica y conciliación autorizada.
+- Conteo físico, diferencia económica y revisión de conciliación; el ajuste permanece bloqueado hasta disponer de permisos reales.
 - Prioridad de autorización: dueño, jefe, cajero.
 - Interfaz inicial de operación y pruebas del caso oficial.
 

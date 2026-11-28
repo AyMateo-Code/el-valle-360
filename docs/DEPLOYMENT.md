@@ -51,6 +51,10 @@ Antes de exponer el servicio, Caddy debe aplicar `basic_auth` a todo el sitio, i
 4. Si la incompatibilidad afecta datos, restaurar el respaldo consistente verificado.
 5. Validar healthcheck, autenticación temporal y persistencia antes de reabrir acceso.
 
+## Migraciones y pruebas candidatas
+
+Antes de desplegar una revisión con migraciones, respaldar SQLite mediante `scripts/backup_sqlite.py`, validar una copia de la base persistente y ejecutar pruebas contra una base desechable. La aplicación adopta una base heredada solo tras verificar el esquema; una discrepancia debe detener el despliegue. Para validar recursos de una imagen candidata sin tocar el servicio se usa `python scripts/check_image_assets.py --image IMAGEN` en el servidor.
+
 ## Matriz de verificación pendiente
 
 HTTPS, autenticación temporal, healthcheck, interfaz, estáticos, APIs, persistencia, pedidos, comandas, inventario, caso oficial, LAN sin WAN e independencia frente a otros servicios. Ningún resultado está declarado como ejecutado en este documento.

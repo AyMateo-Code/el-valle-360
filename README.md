@@ -4,7 +4,7 @@ Sistema operativo para una silpanchería/restaurante boliviano. Su valor central
 
 ## Estado real
 
-El núcleo actual incluye catálogo oficial, recetas, pedidos mesa/para llevar, comandas por Cocina y Barra, movimientos de inventario, compras, mermas, conteos físicos, conciliación autorizada y cambios de precios. La interfaz es inicial y no sustituye aún el flujo completo de caja, mesas, pagos, cierres, roles ni continuidad offline.
+El núcleo actual incluye catálogo oficial, recetas, pedidos mesa/para llevar, comandas por Cocina y Barra, movimientos de inventario, compras, mermas, conteos físicos y cambios de precios. La interfaz incorpora una revisión de diferencias; los ajustes de conciliación permanecen bloqueados hasta implementar autenticación y permisos reales.
 
 La aplicación usa datos de demostración reproducibles. No debe utilizarse todavía como sistema de un restaurante real. La interfaz agrupa Inicio, Punto de venta, Cocina y barra, Inventario y Compras y conteos; muestra únicamente datos y operaciones respaldados por el backend.
 
@@ -58,8 +58,12 @@ La operación objetivo usa LAN y no requiere internet externo para sus reglas b�
 
 ## Seguridad y limitaciones actuales
 
-Todavía no hay autenticación, sesiones, permisos aplicados ni respaldo/restauración implementados. Las autorizaciones actuales son registros de negocio y no sustituyen control de acceso. Los Google Docs oficiales enlazados por los prompts aún no pudieron verificarse directamente con el lector disponible.
+Todavía no hay autenticación, sesiones ni permisos aplicados. Las herramientas de respaldo y restauración están preparadas, pero no se han ejecutado ni validado contra el entorno persistente. Las autorizaciones actuales son registros de negocio y no sustituyen control de acceso. Los Google Docs oficiales enlazados por los prompts aún no pudieron verificarse directamente con el lector disponible.
 
 ## Documentación de diseño
 
 `PRODUCT.md` y `DESIGN.md` describen el producto y la dirección de diseño. `docs/FRONTEND-DESIGN-STANDARD.md` conserva íntegramente el estándar de diseño proporcionado.
+
+## Datos y pruebas
+
+Las migraciones SQL, la adopción segura y las herramientas de backup se documentan en `docs/DATABASE.md`. La diferencia de inventario y sus límites de seguridad están en `docs/INVENTORY-RECONCILIATION.md`; las pruebas aisladas y el smoke test de Docker, en `docs/TESTING.md`.

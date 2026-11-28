@@ -1,0 +1,17 @@
+.metric { display: grid; gap: .35rem; }
+.ticket-empty { display: grid; gap: .35rem; min-height: 7rem; place-content: center; }
+.ticket-empty p { max-width: 40ch; margin: 0; }
+.reconciliation-flow { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 1px; margin-bottom: var(--space-5); overflow: hidden; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-line); }
+.reconciliation-flow span { position: relative; padding: .8rem; color: var(--color-forest); font-size: .8rem; font-weight: 750; background: #fff; }
+.reconciliation-flow span:not(:last-child)::after { position: absolute; top: 50%; right: -.18rem; z-index: 1; width: .35rem; height: .35rem; border-top: 1px solid var(--color-muted); border-right: 1px solid var(--color-muted); content: ''; transform: translateY(-50%) rotate(45deg); }
+.reconciliation-tools { display: flex; align-items: end; gap: var(--space-3); margin-bottom: var(--space-4); }
+.reconciliation-tools .field { width: min(15rem, 100%); }
+.reconciliation-detail { margin-top: var(--space-5); }
+.detail-heading { display: flex; align-items: center; justify-content: space-between; gap: 1rem; font-weight: 800; }
+.detail-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1px; margin: 1rem 0; overflow: hidden; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: var(--color-line); }
+.detail-metrics div { padding: .75rem; background: #fff; }
+.detail-metrics dt { color: var(--color-muted); font-size: .72rem; font-weight: 700; text-transform: uppercase; }
+.detail-metrics dd { margin: .2rem 0 0; font-variant-numeric: tabular-nums; font-weight: 750; }
+.detail-evidence { padding-top: 1rem; border-top: 1px solid var(--color-line); }
+@media (max-width: 768px) { .reconciliation-flow { grid-template-columns: 1fr; } .reconciliation-flow span:not(:last-child)::after { top: auto; right: 1rem; bottom: -.18rem; transform: rotate(135deg); } .reconciliation-tools { align-items: stretch; flex-direction: column; } .reconciliation-tools .field { width: 100%; } }
+@media (max-width: 460px) { .detail-metrics { grid-template-columns: 1fr; } }
