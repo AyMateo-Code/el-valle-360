@@ -1,5 +1,7 @@
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+import hashlib
+import json
 from uuid import uuid4
 
 
@@ -112,40 +114,121 @@ class RestaurantService:
             result.append(item)
         return result
 
-    def place_order(self, visible_number, service_mode, items, idempotency_key, table_number=None, actor='mesero', account_id=None, note=None):
+    def _order_fingerprint(self, visible_number, service_mode, items, promotions, table_number, account_id, note):
+        """A stable server-side representation used only for idempotency.
+
+        Prices and recipes are deliberately absent: those are recalculated from
+        the current catalog in the transaction and never accepted from a UI.
+        """
+        payload = {
+            'visible_number': str(visible_number), 'service_mode': service_mode,
+            'items': items, 'promotions': promotions or [],
+            'table_number': table_number, 'account_id': account_id,
+            'note': str(note or ''),
+        }
+        return hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(',', ':'), default=str).encode()).hexdigest()
+
+    def place_order(self, visible_number, service_mode, items, idempotency_key, table_number=None, actor='mesero', account_id=None, note=None, promotions=None):
         if service_mode not in ('mesa', 'para_llevar'):
             raise BusinessError('Modalidad inválida.')
-        if not items:
+        promotions = promotions or []
+        if not items and not promotions:
             raise BusinessError('El pedido necesita al menos un producto.')
-        existing = self.connection.execute('SELECT id FROM orders WHERE idempotency_key = ?', (idempotency_key,)).fetchone()
+        fingerprint = self._order_fingerprint(visible_number, service_mode, items, promotions, table_number, account_id, note)
+        existing = self.connection.execute('SELECT id, request_fingerprint FROM orders WHERE idempotency_key = ?', (idempotency_key,)).fetchone()
         if existing:
+            if existing['request_fingerprint'] and existing['request_fingerprint'] != fingerprint:
+                raise BusinessError('La clave de idempotencia corresponde a otro pedido.')
             return self.order_summary(existing['id'])
-        requirements, product_rows = {}, []
-        for item in items:
-            product_id = item['product_id']
-            quantity = whole_quantity(item['quantity'], 'La cantidad del producto')
-            product = self.connection.execute('SELECT * FROM products WHERE id = ?', (product_id,)).fetchone()
+
+        # CatalogService owns all sellable-line calculations.  Importing here
+        # avoids a module cycle because CatalogService uses BusinessError.
+        from el_valle.catalog import CatalogService
+        catalog = CatalogService(self.connection)
+        requirements, lines, promotion_snapshots = {}, [], []
+
+        def add_line(line, promotion_id=None, allocated_total=None):
+            product = self.connection.execute('SELECT category FROM products WHERE id=?', (line['product_id'],)).fetchone()
             if product is None:
-                raise BusinessError('Producto inexistente: ' + product_id)
-            product_rows.append((product, quantity))
-            for recipe in self.connection.execute('SELECT ingredient_id, quantity FROM recipes WHERE product_id = ?', (product_id,)):
-                requirements[recipe['ingredient_id']] = requirements.get(recipe['ingredient_id'], 0) + recipe['quantity'] * quantity
+                raise BusinessError('Producto inexistente.')
+            line = dict(line)
+            line['promotion_id'] = promotion_id
+            line['line_total'] = str(money(allocated_total if allocated_total is not None else line['total']))
+            line['product_category'] = product['category']
+            for ingredient_id, quantity in line['requirements'].items():
+                requirements[ingredient_id] = requirements.get(ingredient_id, 0) + quantity
             if service_mode == 'para_llevar' and product['category'] == 'plato':
+                quantity = line['quantity']
                 requirements['INS-13'] = requirements.get('INS-13', 0) + quantity
+            lines.append(line)
+
+        for item in items:
+            if not isinstance(item, dict):
+                raise BusinessError('Línea de pedido inválida.')
+            add_line(catalog.effective_line(
+                item.get('product_id'), item.get('quantity'),
+                item.get('modifier_option_ids', item.get('modifier_ids', [])),
+                item.get('note', ''),
+            ))
+
+        promotion_counts = {}
+        for selection in promotions:
+            promotion_id = selection.get('promotion_id') if isinstance(selection, dict) else selection
+            if not promotion_id:
+                raise BusinessError('Promoción inválida.')
+            promotion_counts[promotion_id] = promotion_counts.get(promotion_id, 0) + 1
+            expanded = catalog.expand_promotion(
+                promotion_id, service_mode,
+                selection.get('component_options', {}) if isinstance(selection, dict) else {},
+            )
+            promotion = self.connection.execute('SELECT max_per_order FROM promotions WHERE id=?', (promotion_id,)).fetchone()
+            if promotion and promotion['max_per_order'] is not None and promotion_counts[promotion_id] > promotion['max_per_order']:
+                raise BusinessError('La promoción supera su límite por pedido.')
+            for component in expanded['components']:
+                add_line(component, promotion_id, component['allocated_total'])
+            promotion_snapshots.append(expanded)
+
         self.connection.execute('BEGIN IMMEDIATE')
         try:
+            # Revalidate every selected promotion inside the write transaction so
+            # two concurrent checkouts cannot oversell a global promotion limit.
+            for promotion_id, selected_count in promotion_counts.items():
+                promotion = self.connection.execute('SELECT max_sales FROM promotions WHERE id=?', (promotion_id,)).fetchone()
+                sold = self.connection.execute('SELECT COUNT(*) FROM order_promotions WHERE promotion_id=?', (promotion_id,)).fetchone()[0]
+                if promotion is None or (promotion['max_sales'] is not None and sold + selected_count > promotion['max_sales']):
+                    raise BusinessError('La promoción ya no está disponible.')
             for ingredient_id, required in requirements.items():
                 stock = self.connection.execute('SELECT stock_quantity, name FROM ingredients WHERE id = ?', (ingredient_id,)).fetchone()
+                if stock is None:
+                    raise BusinessError('La receta referencia un insumo inexistente.')
                 if stock['stock_quantity'] < required:
                     raise BusinessError('Stock insuficiente de ' + stock['name'] + '.')
             order_id = str(uuid4())
-            total = sum((Decimal(product['sale_price']) * quantity for product, quantity in product_rows), Decimal('0'))
-            self.connection.execute('INSERT INTO orders (id, visible_number, service_mode, table_number, total, idempotency_key, created_at, account_id, waiter_username, order_note) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', (order_id, visible_number, service_mode, table_number, str(money(total)), idempotency_key, now(), account_id, actor, note))
+            total = sum((Decimal(line['line_total']) for line in lines), Decimal('0'))
+            self.connection.execute('INSERT INTO orders (id, visible_number, service_mode, table_number, total, idempotency_key, created_at, account_id, waiter_username, order_note, request_fingerprint) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', (order_id, visible_number, service_mode, table_number, str(money(total)), idempotency_key, now(), account_id, actor, note, fingerprint))
             stations = set()
-            for product, quantity in product_rows:
-                item_cost = self.product_cost(product['id'], service_mode == 'para_llevar' and product['category'] == 'plato')
-                self.connection.execute('INSERT INTO order_items (order_id, product_id, quantity, unit_sale_price, unit_cost_snapshot, station) VALUES (?, ?, ?, ?, ?, ?)', (order_id, product['id'], quantity, product['sale_price'], str(item_cost), product['station']))
-                stations.add(product['station'])
+            packaging_cost = Decimal('0')
+            if service_mode == 'para_llevar' and any(line['product_category'] == 'plato' for line in lines):
+                packaging = self.connection.execute("SELECT unit_cost FROM ingredients WHERE id='INS-13'").fetchone()
+                if packaging: packaging_cost = Decimal(packaging['unit_cost'])
+            for line in lines:
+                unit_price = money(Decimal(line['line_total']) / line['quantity'])
+                unit_cost = Decimal(line['recipe_cost']) + (packaging_cost if service_mode == 'para_llevar' and line['product_category'] == 'plato' else Decimal('0'))
+                self.connection.execute('''INSERT INTO order_items
+                    (order_id, product_id, quantity, unit_sale_price, unit_cost_snapshot, station,
+                     product_name_snapshot, line_note, modifiers_snapshot, recipe_snapshot, promotion_id)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (order_id, line['product_id'], line['quantity'], str(unit_price), str(money(unit_cost)), line['station'],
+                     line['name'], line['note'], json.dumps(line['modifier_ids']), json.dumps(line['requirements'], sort_keys=True), line['promotion_id']))
+                stations.add(line['station'])
+            for promotion in promotion_snapshots:
+                self.connection.execute('''INSERT INTO order_promotions
+                    (id, order_id, promotion_id, promotion_code_snapshot, name_snapshot,
+                     normal_price_snapshot, sale_price_snapshot, components_snapshot, created_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)''',
+                    (str(uuid4()), order_id, promotion['promotion_id'], promotion['code'], promotion['name'],
+                     str(money(sum((Decimal(component['total']) for component in promotion['components']), Decimal('0')))),
+                     promotion['sale_price'], json.dumps(promotion['components'], sort_keys=True), now()))
             for station in stations:
                 self.connection.execute('INSERT INTO tickets (order_id, station) VALUES (?, ?)', (order_id, station))
             for ingredient_id, required in requirements.items():
@@ -333,16 +416,23 @@ class RestaurantService:
 
     def order_summary(self, order_id):
         order = self.connection.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
-        lines = self.connection.execute('''SELECT p.name, oi.quantity, oi.station, oi.unit_sale_price, oi.unit_cost_snapshot
+        lines = self.connection.execute('''SELECT COALESCE(NULLIF(oi.product_name_snapshot, ''), p.name) AS name,
+            oi.quantity, oi.station, oi.unit_sale_price, oi.unit_cost_snapshot, oi.line_note,
+            oi.modifiers_snapshot, oi.recipe_snapshot, oi.promotion_id
             FROM order_items oi JOIN products p ON p.id = oi.product_id WHERE oi.order_id = ?''', (order_id,)).fetchall()
-        return {'id': order['id'], 'visible_number': order['visible_number'], 'total': order['total'], 'items': [dict(line) for line in lines]}
+        promotions = self.connection.execute('''SELECT promotion_code_snapshot, name_snapshot,
+            normal_price_snapshot, sale_price_snapshot FROM order_promotions WHERE order_id=?''', (order_id,)).fetchall()
+        return {'id': order['id'], 'visible_number': order['visible_number'], 'total': order['total'],
+                'items': [dict(line) for line in lines], 'promotions': [dict(promotion) for promotion in promotions]}
 
     def inventory(self):
         return [dict(row) for row in self.connection.execute('SELECT * FROM ingredients ORDER BY id')]
 
     def kitchen_tickets(self, station=None):
         query = '''SELECT t.id, t.station, t.status, o.visible_number, o.service_mode, o.table_number, o.created_at,
-                          p.name, oi.quantity, oi.status AS item_status FROM tickets t JOIN orders o ON o.id = t.order_id
+                          COALESCE(NULLIF(oi.product_name_snapshot, ''), p.name) AS name, oi.quantity,
+                          oi.line_note, oi.modifiers_snapshot, oi.promotion_id, oi.status AS item_status
+                   FROM tickets t JOIN orders o ON o.id = t.order_id
                    JOIN order_items oi ON oi.order_id = o.id AND oi.station = t.station JOIN products p ON p.id = oi.product_id'''
         arguments = ()
         if station:
@@ -359,6 +449,26 @@ class RestaurantService:
         with self.connection:
             self.connection.execute('UPDATE tickets SET status = ? WHERE id = ?', (status, ticket_id))
             self.connection.execute('UPDATE order_items SET status = ? WHERE order_id = ? AND station = ?', (status, ticket['order_id'], ticket['station']))
+
+    def mark_order_delivered(self, order_id, actor):
+        """The waiter acknowledges handoff only after every station is ready.
+
+        This changes service status, never inventory or the financial account.
+        """
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            order = self.connection.execute('SELECT id FROM orders WHERE id=?', (order_id,)).fetchone()
+            if order is None:
+                raise BusinessError('Pedido inexistente.')
+            if self.connection.execute("SELECT 1 FROM tickets WHERE order_id=? AND status != 'listo'", (order_id,)).fetchone():
+                raise BusinessError('El pedido todavía no está listo en todas las estaciones.')
+            self.connection.execute("UPDATE tickets SET status='entregado' WHERE order_id=?", (order_id,))
+            self.connection.execute("UPDATE order_items SET status='entregado' WHERE order_id=?", (order_id,))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK')
+            raise
+        return {'id': order_id, 'status': 'entregado', 'actor': actor}
 
     def record_waste(self, ingredient_id, quantity, reason, actor):
         amount = whole_quantity(quantity, 'La merma')

@@ -74,6 +74,24 @@ class CatalogService:
             answer.append(item)
         return answer
 
+    def modifier_groups(self):
+        """Administrative catalog view, including only public configuration.
+
+        It intentionally contains no recipe cost or inventory information, so it
+        is also safe to reuse later in the POS configurator.
+        """
+        groups = []
+        for group in self.connection.execute('SELECT * FROM modifier_groups ORDER BY name'):
+            item = dict(group)
+            item['options'] = [dict(option) for option in self.connection.execute(
+                'SELECT * FROM modifier_options WHERE group_id=? ORDER BY name', (group['id'],)
+            )]
+            item['product_ids'] = [row['product_id'] for row in self.connection.execute(
+                'SELECT product_id FROM product_modifier_groups WHERE group_id=? ORDER BY display_order', (group['id'],)
+            )]
+            groups.append(item)
+        return groups
+
     def create_product(self, payload, actor):
         name = str(payload.get('name', '')).strip()
         if not name: raise BusinessError('El nombre es obligatorio.')

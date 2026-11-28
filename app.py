@@ -107,7 +107,7 @@ def create_app(configuration=None):
     def session_info(): return jsonify({'username': g.user['username'], 'role': g.user['role'], 'csrf_token': g.user['csrf_token']})
 
     @application.get('/api/menu')
-    @require('ADMIN', 'WAITER')
+    @require('ADMIN', 'WAITER', 'CASHIER')
     def menu(): return jsonify(service().menu(include_costs=g.user['role'] == 'ADMIN'))
 
     @application.get('/api/inventory')
@@ -159,6 +159,10 @@ def create_app(configuration=None):
                 ORDER BY pg.display_order,o.name''', (product_id,)).fetchall()
             return jsonify([dict(row) for row in rows])
         except BusinessError as exc: return error(str(exc), 404)
+
+    @application.get('/api/modifier-groups')
+    @require('ADMIN')
+    def modifier_groups(): return jsonify(catalog().modifier_groups())
 
     @application.post('/api/modifier-groups')
     @require('ADMIN')
@@ -433,11 +437,11 @@ def create_app(configuration=None):
         return jsonify(service().kitchen_tickets(forced or station))
 
     @application.get('/api/tables')
-    @require('ADMIN', 'WAITER')
+    @require('ADMIN', 'WAITER', 'CASHIER')
     def tables(): return jsonify(service().tables())
 
     @application.post('/api/accounts')
-    @require('ADMIN', 'WAITER')
+    @require('ADMIN', 'WAITER', 'CASHIER')
     @csrf
     def open_account():
         payload = request.get_json(force=True)
@@ -489,13 +493,20 @@ def create_app(configuration=None):
         return '', 204
 
     @application.post('/api/orders')
-    @require('ADMIN', 'WAITER')
+    @require('ADMIN', 'WAITER', 'CASHIER')
     @csrf
     def order():
         payload = request.get_json(force=True)
-        try: result = service().place_order(payload['visible_number'], payload['service_mode'], payload['items'], payload['idempotency_key'], payload.get('table_number'), g.user['username'], payload.get('account_id'), payload.get('note'))
+        try: result = service().place_order(payload['visible_number'], payload['service_mode'], payload.get('items', []), payload['idempotency_key'], payload.get('table_number'), g.user['username'], payload.get('account_id'), payload.get('note'), payload.get('promotions', []))
         except (BusinessError, KeyError, ValueError) as exc: return error(str(exc), 400)
         return jsonify(result), 201
+
+    @application.post('/api/orders/<order_id>/deliver')
+    @require('WAITER')
+    @csrf
+    def deliver_order(order_id):
+        try: return jsonify(service().mark_order_delivered(order_id, g.user['username']))
+        except BusinessError as exc: return error(str(exc), 400)
 
     @application.post('/api/supplier-prices')
     @require('ADMIN')

@@ -34,6 +34,63 @@
     await Promise.all([loadTables(), loadAccounts()]); draw();
   }
 
+  async function waiterRc2() {
+    const tableTarget = $('#waiter-tables'); if (!tableTarget) return;
+    let selected = null, cart = [], promotions = [], promotionIds = [];
+    const serviceMode = () => selected && selected.table_id ? 'mesa' : 'para_llevar';
+    const tableName = (label) => `Mesa ${String(label).padStart(2, '0')}`;
+    const statusLabel = (table) => ({ libre: 'Libre', ocupada: 'Ocupada', pagada_presentes: 'Pagada · clientes presentes', pendiente_limpieza: 'Pendiente de limpieza' }[table.physical_status] || 'Ocupada');
+    const lineTotal = (line) => (line.price + line.modifiers.reduce((sum, option) => sum + Number(option.price_adjustment || 0), 0)) * line.quantity;
+    const draw = () => {
+      const target = $('#waiter-cart'); target.replaceChildren();
+      if (!cart.length) target.append(make('p', 'Elige productos del catálogo para comenzar.', 'empty-state'));
+      cart.forEach((line) => {
+        const row = make('article', undefined, 'cart-line'); const head = make('div', undefined, 'cart-line__head'); const controls = make('div', undefined, 'cart-line__controls');
+        const less = control('−', 'quantity-button'), more = control('+', 'quantity-button'), remove = control('Quitar', 'button button--quiet button--small');
+        less.onclick = () => { line.quantity -= 1; if (line.quantity < 1) cart = cart.filter((item) => item !== line); draw(); };
+        more.onclick = () => { line.quantity += 1; draw(); }; remove.onclick = () => { cart = cart.filter((item) => item !== line); draw(); };
+        controls.append(less, make('strong', money(lineTotal(line))), more, remove); head.append(make('strong', `${line.quantity} × ${line.name}`), controls); row.append(head);
+        if (line.groups.length) {
+          const options = make('div', undefined, 'line-options');
+          line.groups.forEach((group) => {
+            const fieldset = make('fieldset'); fieldset.append(make('legend', `${group.name}${group.required ? ' · requerido' : ''}`));
+            group.options.forEach((option) => {
+              const label = make('label', undefined, 'choice-chip'); const input = document.createElement('input');
+              input.type = group.selection_mode === 'single' ? 'radio' : 'checkbox'; input.name = `${line.uid}-${group.id}`; input.value = option.id; input.checked = line.modifierOptionIds.includes(option.id);
+              input.onchange = () => { if (group.selection_mode === 'single') line.modifierOptionIds = line.modifierOptionIds.filter((id) => !group.options.some((value) => value.id === id)); if (input.checked) line.modifierOptionIds.push(option.id); else line.modifierOptionIds = line.modifierOptionIds.filter((id) => id !== option.id); line.modifiers = line.groups.flatMap((entry) => entry.options).filter((entry) => line.modifierOptionIds.includes(entry.id)); draw(); };
+              label.append(input, document.createTextNode(`${option.name}${Number(option.price_adjustment) ? ` (+${money(option.price_adjustment)})` : ''}`)); fieldset.append(label);
+            }); options.append(fieldset);
+          }); row.append(options);
+        }
+        const noteInput = document.createElement('input'); noteInput.className = 'line-note'; noteInput.maxLength = 240; noteInput.placeholder = 'Observación de esta línea (no cambia receta ni precio)'; noteInput.value = line.note; noteInput.oninput = () => { line.note = noteInput.value; }; row.append(noteInput); target.append(row);
+      });
+      const selectedPromos = promotions.filter((promo) => promotionIds.includes(promo.id));
+      const total = cart.reduce((sum, line) => sum + lineTotal(line), 0) + selectedPromos.reduce((sum, promo) => sum + Number(promo.sale_price), 0);
+      $('#waiter-total').textContent = money(total);
+      const label = selected ? (selected.table_label ? tableName(selected.table_label) : 'Pedido para llevar') : null;
+      $('#selected-account').textContent = label ? `${label} · cuenta ${selected.id.slice(0, 8)}` : 'Selecciona una mesa o pedido para llevar.';
+      $('#account-state').textContent = selected ? (selected.status === 'pendiente_cobro' ? 'Cobro solicitado' : 'Abierta') : 'Sin cuenta';
+      $('#request-payment').disabled = !selected || selected.status !== 'abierta';
+    };
+    const select = (account) => { selected = account; promotionIds = []; loadPromotions().catch((error) => note(error.message, 'error')); draw(); };
+    const loadPromotions = async () => {
+      const target = $('#waiter-promotions'); if (!selected) return empty(target, 'Selecciona una cuenta para ver promociones disponibles.');
+      promotions = await api(`/api/promotions/available?service_mode=${serviceMode()}`); target.replaceChildren();
+      if (!promotions.length) return empty(target, 'No hay promociones vigentes para esta modalidad.');
+      promotions.forEach((promo) => { const button = control('', 'promotion-choice'); button.dataset.selected = String(promotionIds.includes(promo.id)); button.append(make('strong', promo.name), make('span', money(promo.sale_price)), make('small', `Ahorro ${money(promo.savings)} · ${promo.items.map((item) => `${item.quantity}× ${item.name}`).join(', ')}`)); button.onclick = () => { promotionIds = promotionIds.includes(promo.id) ? promotionIds.filter((id) => id !== promo.id) : [...promotionIds, promo.id]; loadPromotions().then(draw); }; target.append(button); });
+    };
+    const tableAction = async (table, action) => { try { await api(`/api/tables/${table.id}/${action}`, 'POST', {}); note(`${tableName(table.label)}: ${action === 'occupy' ? 'ocupada' : action === 'cleaning' ? 'marcada para limpieza' : 'liberada'}.`); await loadTables(); } catch (error) { note(error.message, 'error'); } };
+    const openTable = async (table) => { try { if (table.physical_status === 'pendiente_limpieza') return note('Libera la mesa después de la limpieza antes de abrir una cuenta.', 'error'); if (table.physical_status === 'libre') await api(`/api/tables/${table.id}/occupy`, 'POST', {}); select({ ...(await api('/api/accounts', 'POST', { service_mode: 'mesa', table_id: table.id })), table_label: table.label }); note(`${tableName(table.label)} seleccionada.`); await loadTables(); await loadAccounts(); } catch (error) { note(error.message, 'error'); } };
+    const loadTables = async () => { const tables = await api('/api/tables'); tableTarget.replaceChildren(); tables.forEach((table) => { const card = make('article', undefined, `table-choice table-choice--${table.physical_status || 'libre'}`); card.append(make('strong', tableName(table.label)), make('span', statusLabel(table)), make('small', table.account_status ? `${table.account_status === 'pendiente_cobro' ? 'Cobro solicitado · ' : ''}${money(table.account_total)}` : 'Sin cuenta pendiente')); const actions = make('div', undefined, 'table-actions'); if (table.physical_status === 'pendiente_limpieza') { const release = control('Liberar', 'button button--secondary button--small'); release.onclick = () => tableAction(table, 'release'); actions.append(release); } else if (table.physical_status === 'pagada_presentes') { const cleaning = control('Marcar limpieza', 'button button--secondary button--small'); cleaning.onclick = () => tableAction(table, 'cleaning'); actions.append(cleaning); } else { const open = control(table.physical_status === 'libre' ? 'Ocupar y pedir' : 'Abrir cuenta', 'button button--primary button--small'); open.onclick = () => openTable(table); actions.append(open); } card.append(actions); tableTarget.append(card); }); };
+    const loadAccounts = async () => { const target = $('#waiter-accounts'); const accounts = (await api('/api/accounts')).filter((account) => account.status !== 'pagada'); target.replaceChildren(); if (!accounts.length) return empty(target, 'No tienes cuentas abiertas ni pendientes de cobro.'); accounts.forEach((account) => { const row = make('article', undefined, 'account-row'); const open = control('Abrir', 'button button--quiet button--small'); open.onclick = () => select(account); row.append(make('strong', account.table_label ? tableName(account.table_label) : 'Para llevar'), make('span', `${account.status === 'pendiente_cobro' ? 'Pendiente de cobro' : 'Abierta'} · ${money(account.total)}`), open); target.append(row); }); };
+    $('#takeaway').onclick = async () => { try { select(await api('/api/accounts', 'POST', { service_mode: 'para_llevar' })); note('Pedido para llevar abierto.'); } catch (error) { note(error.message, 'error'); } };
+    $('#refresh-tables').onclick = () => loadTables().catch((error) => note(error.message, 'error')); $('#refresh-accounts').onclick = () => loadAccounts().catch((error) => note(error.message, 'error'));
+    document.querySelectorAll('[data-product]').forEach((product) => product.onclick = async () => { try { const rows = await api(`/api/products/${product.dataset.product}/modifiers`); const groups = Object.values(rows.reduce((result, row) => { const group = result[row.group_id] || (result[row.group_id] = { id: row.group_id, name: row.group_name, selection_mode: row.selection_mode, required: Boolean(row.required), options: [] }); group.options.push({ id: row.option_id, name: row.name, price_adjustment: row.price_adjustment }); return result; }, {})); cart.push({ uid: crypto.randomUUID(), product_id: product.dataset.product, name: product.querySelector('span').textContent, price: Number(product.dataset.price), quantity: 1, note: '', groups, modifierOptionIds: [], modifiers: [] }); draw(); } catch (error) { note(error.message, 'error'); } });
+    $('#waiter-confirm').onclick = async () => { if (!selected) return note('Selecciona una mesa o abre un pedido para llevar.', 'error'); if (!cart.length && !promotionIds.length) return note('Agrega un producto o promoción al pedido.', 'error'); const submit = $('#waiter-confirm'); submit.disabled = true; try { const result = await api('/api/orders', 'POST', { visible_number: `M-${Date.now()}`, service_mode: serviceMode(), table_number: selected.table_label || null, account_id: selected.id, note: $('#waiter-note').value.trim(), items: cart.map((line) => ({ product_id: line.product_id, quantity: line.quantity, note: line.note, modifier_option_ids: line.modifierOptionIds })), promotions: promotionIds.map((promotion_id) => ({ promotion_id })), idempotency_key: crypto.randomUUID() }); cart = []; promotionIds = []; $('#waiter-note').value = ''; draw(); await loadPromotions(); note(`Pedido ${result.visible_number} enviado. Total: ${money(result.total)}.`); await Promise.all([loadTables(), loadAccounts()]); } catch (error) { note(error.message, 'error'); } finally { submit.disabled = false; } };
+    $('#request-payment').onclick = async () => { if (!selected) return; try { await api(`/api/accounts/${selected.id}/request-payment`, 'POST', {}); selected.status = 'pendiente_cobro'; draw(); await Promise.all([loadTables(), loadAccounts()]); note('Cobro solicitado: la cuenta aparece en Caja.'); } catch (error) { note(error.message, 'error'); } };
+    await Promise.all([loadTables(), loadAccounts()]); draw(); await loadPromotions();
+  }
+
   async function station() {
     const target = $('#station-tickets'); if (!target) return;
     const next = { pendiente: 'en_preparacion', en_preparacion: 'listo' }, text = { pendiente: 'Iniciar preparación', en_preparacion: 'Marcar listo' };
@@ -49,5 +106,5 @@
     $('#close-shift').onclick = async () => { if (!shift) return; try { const result = await api(`/api/cash-shifts/${shift.id}/close`, 'POST', { counted_cash: $('#counted-cash').value, note: $('#closing-note').value.trim() }); $('#shift-status').textContent = `Turno cerrado · efectivo esperado ${money(result.expected_cash)} · diferencia ${money(result.difference)}.`; shift = null; setShift(); } catch (error) { note(error.message, 'error'); } };
     $('#refresh-cashier').onclick = render; setShift(); await render();
   }
-  waiter(); station(); cashier();
+  waiterRc2(); station(); cashier();
 })();

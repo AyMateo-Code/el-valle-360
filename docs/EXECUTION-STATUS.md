@@ -2,6 +2,14 @@
 
 Actualizado: 2026-11-28 (hora Bolivia).
 
+## Punto de control Functional Freeze / RC2
+
+- Último SHA publicado de RC2: `7965afd337ae5275747bdccc5d108d8c5cdccb38`.
+- RC1 (`61ad25f`) continúa desplegada; RC2 no se aplicó a la base persistente.
+- Las migraciones preparadas `006` (sesiones de mesa y conteos ciegos), `007` (catálogo, versiones, modificadores y promociones) y `008` (configuración, calendario y riesgos contextuales) aún requieren la suite completa posterior a `7965afd`, validación en copia de la base y despliegue controlado.
+- Verificación remota focalizada sobre `7965afd`: 8/8 aprobadas para catálogo, promociones, mesa pagada aún ocupada, conteo ciego/segundo conteo y contexto local.
+- Pendiente crítico para el Functional Freeze: conectar el motor comercial RC2 a un POS común Mesero/Caja (personalizaciones y promociones con consumo efectivo), completar las interfaces CRUD administrativas, y ejecutar/registrar la aceptación integral antes de desplegar.
+
 ## Publicación y despliegue
 
 - Último SHA funcional publicado y desplegado: `61ad25f1898fde2b514d51a0409aaf857de3b825`.

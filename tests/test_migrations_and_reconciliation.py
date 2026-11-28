@@ -21,7 +21,7 @@ class MigrationAndReconciliationTest(unittest.TestCase):
         initialize(self.connection)
         seed_official_data(self.connection)
         seed_official_data(self.connection)
-        self.assertEqual(['001', '002', '003', '004', '005', '006', '007', '008'], [row['version'] for row in migration_status(self.connection)])
+        self.assertEqual(['001', '002', '003', '004', '005', '006', '007', '008', '009'], [row['version'] for row in migration_status(self.connection)])
         self.assertEqual(13, self.connection.execute('SELECT COUNT(*) FROM ingredients').fetchone()[0])
         self.assertEqual(5, self.connection.execute('SELECT COUNT(*) FROM products').fetchone()[0])
 

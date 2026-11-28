@@ -1,0 +1,15 @@
+.catalog-admin-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:var(--space-5); align-items:start; }
+.catalog-admin-grid .panel--wide { grid-column:span 2; }
+.catalog-product-list,.catalog-promotion-list { display:grid; gap:.5rem; max-height:18rem; overflow:auto; margin-bottom:1rem; }
+.catalog-product-row,.catalog-promotion-row { display:grid; grid-template-columns:minmax(9rem,1fr) minmax(9rem,1.5fr) auto auto; gap:.75rem; align-items:center; width:100%; padding:.7rem; border:1px solid var(--color-line); border-radius:var(--radius-sm); color:inherit; text-align:left; background:#fff; }
+.catalog-product-row:hover,.catalog-product-row:focus-visible { border-color:var(--color-forest); background:#f7faf7; }
+.catalog-promotion-row { grid-template-columns:minmax(9rem,1fr) minmax(7rem,1fr) auto; }
+.catalog-form { border-top:1px solid var(--color-line); padding-top:1rem; }
+.catalog-checks { display:flex; flex-wrap:wrap; gap:1rem; margin-top:.75rem; font-size:.86rem; }
+.catalog-check,.catalog-checks label { display:inline-flex; align-items:center; gap:.45rem; }
+.form-actions { display:flex; flex-wrap:wrap; gap:.75rem; margin-top:1rem; }
+.recipe-lines { display:grid; gap:.5rem; margin:.75rem 0; }
+.recipe-line { display:grid; grid-template-columns:minmax(0,1fr) 6rem auto; gap:.5rem; align-items:center; }
+.catalog-divider { border:0; border-top:1px solid var(--color-line); margin:1.25rem 0; }
+@media (max-width:760px) { .catalog-admin-grid,.catalog-admin-grid .panel--wide { grid-template-columns:1fr; grid-column:auto; } .catalog-product-row { grid-template-columns:1fr auto; } .catalog-product-row .muted { grid-column:1/-1; } .catalog-promotion-row { grid-template-columns:1fr auto; } .catalog-promotion-row .muted { grid-column:1/-1; } }
+@media (max-width:460px) { .recipe-line { grid-template-columns:1fr 5rem; } .recipe-line button { grid-column:1/-1; } }
