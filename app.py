@@ -96,6 +96,12 @@ def create_app(configuration=None):
         if g.user['role'] == 'ADMIN': return render_template('index.html', menu=service().menu(), inventory=service().inventory(), user=g.user)
         return render_template('role.html', user=g.user, menu=service().menu(include_costs=False))
 
+    @application.get('/mesas')
+    @require('ADMIN', 'WAITER', 'CASHIER')
+    def tables_page():
+        """Shared floor plan. Server RBAC remains the source of truth for actions."""
+        return render_template('tables.html', user=g.user)
+
     @application.get('/api/health')
     def health():
         try: service().connection.execute('SELECT 1').fetchone()

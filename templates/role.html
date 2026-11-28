@@ -2,7 +2,7 @@
 {% block title %}{{ user.role }} · El Valle 360{% endblock %}
 {% block content %}
 <main class="role-shell role-shell--{{ user.role|lower }}">
-  <header class="role-header"><div><span class="role-kicker">{{ user.role }}</span><h1>{% if user.role == 'WAITER' %}Mesas y pedidos{% elif user.role == 'KITCHEN' %}Cocina{% elif user.role == 'BAR' %}Barra{% else %}Caja{% endif %}</h1></div><div class="role-user"><strong>{{ user.username }}</strong><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ user.csrf_token }}"><button class="button button--quiet" type="submit">Salir</button></form></div></header>
+  <header class="role-header"><div><span class="role-kicker">{{ user.role }}</span><h1>{% if user.role == 'WAITER' %}Mesas y pedidos{% elif user.role == 'KITCHEN' %}Cocina{% elif user.role == 'BAR' %}Barra{% else %}Caja{% endif %}</h1></div><div class="role-user">{% if user.role in ('WAITER', 'CASHIER') %}<a class="button button--quiet button--small" href="{{ url_for('tables_page') }}">Mesas</a>{% endif %}<strong>{{ user.username }}</strong><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ user.csrf_token }}"><button class="button button--quiet" type="submit">Salir</button></form></div></header>
   <p class="role-notice" id="role-notice" aria-live="polite"></p>
   {% if user.role == 'WAITER' %}
   <section class="role-content waiter-workspace">

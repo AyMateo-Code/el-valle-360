@@ -1,0 +1,31 @@
+{% extends "base.html" %}
+{% block title %}Mesas · El Valle 360{% endblock %}
+{% block content %}
+<main class="tables-page" id="main-content" data-role="{{ user.role }}">
+  <header class="tables-topbar">
+    <a class="tables-brand" href="{{ url_for('home') }}"><span class="tables-brand__dish">◉</span><span><b>Silpacho</b><small>EL VALLE 360</small></span></a>
+    <span class="tables-location">●&nbsp; Restaurante El Valle</span>
+    <div class="tables-profile"><span>{% if user.role == 'WAITER' %}♨ Mesero{% elif user.role == 'CASHIER' %}▣ Caja{% else %}✦ Administrador{% endif %}</span><form method="post" action="{{ url_for('logout') }}"><input type="hidden" name="csrf_token" value="{{ user.csrf_token }}"><button type="submit" aria-label="Cerrar sesión">Salir</button></form></div>
+  </header>
+  <div class="tables-body">
+    <aside class="tables-nav" aria-label="Navegación operativa">
+      <a class="is-current" href="{{ url_for('tables_page') }}">▱ <span>Mesas</span></a>
+      {% if user.role == 'ADMIN' %}<a href="{{ url_for('home') }}">▦ <span>Administración</span></a><a href="{{ url_for('home') }}#screen-venta">▤ <span>Pedidos</span></a>{% elif user.role == 'WAITER' %}<a href="{{ url_for('home') }}">▤ <span>Pedidos</span></a><a href="{{ url_for('home') }}">♨ <span>Menú</span></a><a href="{{ url_for('home') }}">▧ <span>Cuentas</span></a>{% else %}<a href="{{ url_for('home') }}">▧ <span>Caja</span></a><a href="{{ url_for('home') }}">▤ <span>Cuentas</span></a>{% endif %}
+    </aside>
+    <section class="tables-content" aria-labelledby="tables-title">
+      <header class="tables-heading"><div><h1 id="tables-title">▱ Distribución y estado de mesas</h1><p>Gestiona la ocupación de mesas en tiempo real.</p></div><span class="tables-heading__art" aria-hidden="true">⌁ ◉</span></header>
+      <div class="tables-filters" role="group" aria-label="Filtrar por zona"><strong>Filtrar por zona:</strong><button class="is-active" data-zone="all" type="button">▦ Todas las zonas</button><button data-zone="salon" type="button">♜ Salón principal</button><button data-zone="terraza" type="button">♟ Terraza</button></div>
+      <p class="tables-message" id="tables-message" aria-live="polite"></p>
+      <div class="tables-workspace">
+        <section class="restaurant-plan" aria-label="Plano interactivo del restaurante">
+          <div class="plan-room plan-room--salon" data-room="salon"><h2>Salón principal</h2><div class="plan-windows" aria-hidden="true"></div><div class="plan-tables" id="plan-salon"></div><i class="plant plant--one" aria-hidden="true">✹</i><i class="plant plant--two" aria-hidden="true">✹</i></div>
+          <div class="plan-room plan-room--terrace" data-room="terraza"><h2>Terraza</h2><div class="plan-tables" id="plan-terrace"></div><i class="plant plant--three" aria-hidden="true">✹</i><i class="plant plant--four" aria-hidden="true">✹</i></div>
+        </section>
+        <aside class="table-detail" aria-live="polite"><div id="table-detail"><p class="empty-state">Selecciona una mesa del plano.</p></div></aside>
+      </div>
+      <footer class="tables-footer"><div class="tables-legend"><strong>Leyenda (estado de mesa):</strong><span><i class="state-dot state-dot--libre"></i>Libre<small>Disponible</small></span><span><i class="state-dot state-dot--ocupada"></i>Ocupada<small>Con clientes</small></span><span><i class="state-dot state-dot--pagada_presentes"></i>Pagada<small>Clientes presentes</small></span><span><i class="state-dot state-dot--pendiente_limpieza"></i>Por limpiar<small>Requiere limpieza</small></span></div><div class="tables-footer__actions"><button id="table-primary-action" class="table-primary-action" type="button" disabled>Abrir cuenta</button><button id="refresh-tables-module" class="table-secondary-action" type="button">↻ Actualizar vista</button></div></footer>
+    </section>
+  </div>
+</main>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/tables-module.js') }}" defer></script>{% endblock %}
