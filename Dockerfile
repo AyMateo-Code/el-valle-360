@@ -16,6 +16,7 @@ COPY app.py ./
 COPY el_valle ./el_valle
 COPY templates ./templates
 COPY static ./static
+COPY scripts ./scripts
 
 RUN mkdir /data && chown -R app:app /app /data
 
