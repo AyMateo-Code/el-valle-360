@@ -27,6 +27,7 @@ CREATE INDEX idx_auth_sessions_user ON auth_sessions(user_id, expires_at);
 CREATE INDEX idx_login_attempts_window ON login_attempts(username, remote_addr, attempted_at);
 
 ALTER TABLE authorizations RENAME TO authorizations_legacy;
+DROP INDEX idx_authorizations_reference;
 CREATE TABLE authorizations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     action_type TEXT NOT NULL,
