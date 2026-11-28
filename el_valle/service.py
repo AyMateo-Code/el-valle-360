@@ -186,6 +186,51 @@ class RestaurantService:
             if row is None: raise BusinessError('Cuenta no disponible para solicitar cobro.')
             self.connection.execute("UPDATE accounts SET status = 'pendiente_cobro', payment_requested_at = ? WHERE id = ?", (now(), account_id))
 
+    def open_cash_shift(self, cashier_username, opening_cash):
+        amount = money(opening_cash)
+        if amount < 0: raise BusinessError('El efectivo inicial no puede ser negativo.')
+        shift_id = str(uuid4())
+        with self.connection:
+            existing = self.connection.execute("SELECT id FROM cash_shifts WHERE cashier_username = ? AND status = 'abierta'", (cashier_username,)).fetchone()
+            if existing: return {'id': existing['id'], 'reused': True}
+            self.connection.execute('INSERT INTO cash_shifts (id, cashier_username, opening_cash, opened_at) VALUES (?, ?, ?, ?)', (shift_id, cashier_username, str(amount), now()))
+        return {'id': shift_id, 'reused': False}
+
+    def pending_accounts(self):
+        return [row for row in self.accounts() if row['status'] == 'pendiente_cobro']
+
+    def record_payment(self, account_id, shift_id, method, received_amount, idempotency_key, cashier_username):
+        if method not in ('efectivo', 'qr', 'transferencia'): raise BusinessError('Método de pago inválido.')
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            existing = self.connection.execute('SELECT * FROM payments WHERE idempotency_key = ?', (idempotency_key,)).fetchone()
+            if existing: self.connection.execute('COMMIT'); return dict(existing)
+            account = self.connection.execute("SELECT COALESCE(SUM(total), 0) AS total FROM accounts a LEFT JOIN orders o ON o.account_id=a.id WHERE a.id=? AND a.status='pendiente_cobro'", (account_id,)).fetchone()
+            shift = self.connection.execute("SELECT id FROM cash_shifts WHERE id=? AND cashier_username=? AND status='abierta'", (shift_id, cashier_username)).fetchone()
+            if shift is None or account is None: raise BusinessError('Cuenta o turno no disponible.')
+            total, received = money(account['total']), money(received_amount)
+            if method == 'efectivo' and received < total: raise BusinessError('El efectivo recibido no cubre el total.')
+            if method != 'efectivo': received = total
+            payment_id, change = str(uuid4()), money(received-total if method == 'efectivo' else 0)
+            self.connection.execute('INSERT INTO payments (id, account_id, shift_id, method, amount, received_amount, change_amount, idempotency_key, cashier_username, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', (payment_id, account_id, shift_id, method, str(total), str(received), str(change), idempotency_key, cashier_username, now()))
+            self.connection.execute("UPDATE accounts SET status='pagada', closed_at=? WHERE id=?", (now(), account_id)); self.connection.execute('COMMIT')
+        except Exception: self.connection.execute('ROLLBACK'); raise
+        return {'id': payment_id, 'amount': str(total), 'change_amount': str(change), 'method': method}
+
+    def close_cash_shift(self, shift_id, cashier_username, counted_cash, note=''):
+        counted = money(counted_cash)
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            shift = self.connection.execute("SELECT * FROM cash_shifts WHERE id=? AND cashier_username=? AND status='abierta'", (shift_id, cashier_username)).fetchone()
+            if shift is None: raise BusinessError('Turno no disponible para cierre.')
+            cash = self.connection.execute("SELECT COALESCE(SUM(amount), 0) FROM payments WHERE shift_id=? AND method='efectivo' AND reversed_at IS NULL", (shift_id,)).fetchone()[0]
+            expected = money(Decimal(shift['opening_cash']) + Decimal(cash))
+            difference = money(counted - expected)
+            self.connection.execute("UPDATE cash_shifts SET status='cerrada', closed_at=?, counted_cash=?, closing_note=? WHERE id=?", (now(), str(counted), str(note).strip(), shift_id))
+            self.connection.execute('COMMIT')
+        except Exception: self.connection.execute('ROLLBACK'); raise
+        return {'id': shift_id, 'expected_cash': str(expected), 'counted_cash': str(counted), 'difference': str(difference)}
+
     def order_summary(self, order_id):
         order = self.connection.execute('SELECT * FROM orders WHERE id = ?', (order_id,)).fetchone()
         lines = self.connection.execute('''SELECT p.name, oi.quantity, oi.station, oi.unit_sale_price, oi.unit_cost_snapshot

@@ -144,6 +144,37 @@ def create_app(configuration=None):
     @require('ADMIN', 'WAITER', 'CASHIER')
     def accounts(): return jsonify(service().accounts(g.user['username'] if g.user['role'] == 'WAITER' else None))
 
+    @application.post('/api/cash-shifts')
+    @require('CASHIER')
+    @csrf
+    def open_cash_shift():
+        payload = request.get_json(force=True)
+        try: result = service().open_cash_shift(g.user['username'], payload['opening_cash'])
+        except (BusinessError, KeyError, ValueError) as exc: return error(str(exc), 400)
+        return jsonify(result), 201
+
+    @application.get('/api/cashier/accounts')
+    @require('CASHIER')
+    def cashier_accounts(): return jsonify(service().pending_accounts())
+
+    @application.post('/api/payments')
+    @require('CASHIER')
+    @csrf
+    def payment():
+        payload = request.get_json(force=True)
+        try: result = service().record_payment(payload['account_id'], payload['shift_id'], payload['method'], payload['received_amount'], payload['idempotency_key'], g.user['username'])
+        except (BusinessError, KeyError, ValueError) as exc: return error(str(exc), 400)
+        return jsonify(result), 201
+
+    @application.post('/api/cash-shifts/<shift_id>/close')
+    @require('CASHIER')
+    @csrf
+    def close_cash_shift(shift_id):
+        payload = request.get_json(force=True)
+        try: result = service().close_cash_shift(shift_id, g.user['username'], payload['counted_cash'], payload.get('note', ''))
+        except (BusinessError, KeyError, ValueError) as exc: return error(str(exc), 400)
+        return jsonify(result), 201
+
     @application.post('/api/accounts/<account_id>/request-payment')
     @require('WAITER')
     @csrf
