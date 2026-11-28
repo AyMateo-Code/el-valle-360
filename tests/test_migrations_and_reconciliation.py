@@ -74,3 +74,100 @@ class MigrationAndReconciliationTest(unittest.TestCase):
         service.reconcile_count(fresh['id'], ['jefe'], 'jefe demo', 'Conteo verificado')
         with self.assertRaisesRegex(BusinessError, 'ya fue conciliado'):
             service.reconcile_count(fresh['id'], ['jefe'], 'jefe demo', 'Segundo intento')
+
+    def test_legacy_count_without_snapshot_cannot_be_reconciled(self):
+        _execute_sql(
+            self.connection,
+            (MIGRATIONS_DIR / '001_initial_schema.sql').read_text(),
+        )
+        seed_official_data(self.connection)
+
+        cursor = self.connection.execute(
+            """INSERT INTO counts
+               (ingredient_id, expected_quantity, physical_quantity,
+                counted_by, counted_at)
+               VALUES (?, ?, ?, ?, ?)""",
+            ('INS-01', 2500, 0, 'legacy', '2026-01-01T00:00:00'),
+        )
+        count_id = cursor.lastrowid
+        self.connection.commit()
+
+        initialize(self.connection)
+        service = RestaurantService(self.connection)
+
+        before = service.count_detail(count_id)
+
+        self.assertIsNone(before['expected_movement_id'])
+        self.assertEqual('pendiente_revision', before['status'])
+
+        movements_before = self.connection.execute(
+            'SELECT COUNT(*) FROM inventory_movements'
+        ).fetchone()[0]
+
+        authorizations_before = self.connection.execute(
+            'SELECT COUNT(*) FROM authorizations'
+        ).fetchone()[0]
+
+        with self.assertRaisesRegex(BusinessError, 'nuevo conteo'):
+            service.reconcile_count(
+                count_id,
+                ['jefe'],
+                'jefe demo',
+                'Intento de conciliacion heredada',
+            )
+
+        after = service.count_detail(count_id)
+
+        self.assertEqual('pendiente_revision', after['status'])
+        self.assertIsNone(after['expected_movement_id'])
+
+        stock = self.connection.execute(
+            "SELECT stock_quantity FROM ingredients WHERE id = 'INS-01'"
+        ).fetchone()[0]
+
+        self.assertEqual(2500, stock)
+
+        self.assertEqual(
+            movements_before,
+            self.connection.execute(
+                'SELECT COUNT(*) FROM inventory_movements'
+            ).fetchone()[0],
+        )
+
+        self.assertEqual(
+            authorizations_before,
+            self.connection.execute(
+                'SELECT COUNT(*) FROM authorizations'
+            ).fetchone()[0],
+        )
+
+    def test_new_count_with_zero_snapshot_can_be_reconciled(self):
+        initialize(self.connection)
+        seed_official_data(self.connection)
+
+        service = RestaurantService(self.connection)
+
+        count = service.record_count(
+            'INS-01', 2400, 'cajero'
+        )
+
+        self.assertEqual(0, count['expected_movement_id'])
+
+        result = service.reconcile_count(
+            count['id'],
+            ['jefe'],
+            'jefe demo',
+            'Conteo nuevo con evidencia valida',
+        )
+
+        self.assertEqual(-100, result['quantity_delta'])
+
+        resolved = service.count_detail(count['id'])
+
+        self.assertEqual('conciliado', resolved['status'])
+
+        stock = self.connection.execute(
+            "SELECT stock_quantity FROM ingredients WHERE id = 'INS-01'"
+        ).fetchone()[0]
+
+        self.assertEqual(2400, stock)

@@ -273,10 +273,24 @@ class RestaurantService:
             if count['status'] != 'pendiente_revision':
                 raise BusinessError('Este conteo ya fue conciliado o resuelto.')
             snapshot = count['expected_movement_id']
-            if snapshot is not None:
-                later = self.connection.execute('SELECT 1 FROM inventory_movements WHERE ingredient_id = ? AND id > ? LIMIT 1', (count['ingredient_id'], snapshot)).fetchone()
-                if later:
-                    raise BusinessError('Existen movimientos posteriores al conteo; realiza un nuevo conteo antes de conciliar.')
+
+            if snapshot is None:
+                raise BusinessError(
+                    'El conteo no tiene evidencia historica suficiente; '
+                    'realiza un nuevo conteo antes de conciliar.'
+                )
+
+            later = self.connection.execute(
+                'SELECT 1 FROM inventory_movements '
+                'WHERE ingredient_id = ? AND id > ? LIMIT 1',
+                (count['ingredient_id'], snapshot),
+            ).fetchone()
+
+            if later:
+                raise BusinessError(
+                    'Existen movimientos posteriores al conteo; '
+                    'realiza un nuevo conteo antes de conciliar.'
+                )
             current = self.connection.execute('SELECT stock_quantity FROM ingredients WHERE id = ?', (count['ingredient_id'],)).fetchone()[0]
             if current != count['expected_quantity']:
                 raise BusinessError('El stock cambió desde el conteo; realiza un nuevo conteo para no corregir datos obsoletos.')
