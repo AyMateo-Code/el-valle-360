@@ -1,5 +1,7 @@
+import csv
 import os
 import sqlite3
+from io import StringIO
 from functools import wraps
 from pathlib import Path
 
@@ -7,6 +9,7 @@ from el_valle.auth import authenticate, configure_demo_users, create_session, cu
 from el_valle.database import connect, initialize
 from el_valle.intelligence import demand_baseline, inventory_alerts, profitability_simulation, purchase_recommendations
 from el_valle.intelligence_ml import synthetic_intelligence_demo
+from el_valle.reporting import report_details, reporting_snapshot
 from el_valle.seed import seed_demo_tables, seed_official_data
 from el_valle.service import BusinessError, RestaurantService
 
@@ -25,7 +28,7 @@ def load_configuration():
 
 
 def create_app(configuration=None):
-    from flask import Flask, g, jsonify, redirect, render_template, request, session, url_for
+    from flask import Flask, Response, g, jsonify, redirect, render_template, request, session, url_for
     application = Flask(__name__)
     application.config.from_mapping(load_configuration())
     if configuration: application.config.update(configuration)
@@ -111,6 +114,54 @@ def create_app(configuration=None):
     @application.get('/api/variances')
     @require('ADMIN')
     def variances(): return jsonify(service().variance_candidates())
+
+    def report_period():
+        return request.args.get('start_date'), request.args.get('end_date')
+
+    @application.get('/api/reports/summary')
+    @require('ADMIN')
+    def reports_summary():
+        try:
+            start_date, end_date = report_period()
+            return jsonify(reporting_snapshot(service().connection, start_date, end_date))
+        except ValueError as exc:
+            return error(str(exc), 400)
+
+    @application.get('/api/reports/details')
+    @require('ADMIN')
+    def reports_details():
+        try:
+            start_date, end_date = report_period()
+            return jsonify(report_details(service().connection, start_date, end_date))
+        except ValueError as exc:
+            return error(str(exc), 400)
+
+    @application.get('/api/reports/export.csv')
+    @require('ADMIN')
+    def reports_csv():
+        try:
+            start_date, end_date = report_period()
+            summary = reporting_snapshot(service().connection, start_date, end_date)
+            details = report_details(service().connection, start_date, end_date)
+        except ValueError as exc:
+            return error(str(exc), 400)
+        stream = StringIO(newline='')
+        writer = csv.writer(stream)
+        writer.writerow(['El Valle 360 — reporte operativo'])
+        writer.writerow(['fecha_inicial', summary['period']['start_date'] or 'sin filtro'])
+        writer.writerow(['fecha_final', summary['period']['end_date'] or 'sin filtro'])
+        writer.writerow([])
+        writer.writerow(['indicador', 'valor'])
+        for key in ('sales', 'collected', 'pending_amount', 'orders', 'average_ticket', 'ingredient_cost', 'gross_margin', 'gross_margin_percent'):
+            writer.writerow([key, summary[key]])
+        for title, rows in (('productos', details['products']), ('pagos_por_metodo', details['payments']), ('ventas_diarias', details['daily_sales']), ('mermas', details['waste']), ('diferencias', details['variances']), ('cierres_caja', details['cash_closures'])):
+            writer.writerow([]); writer.writerow([title])
+            if rows:
+                writer.writerow(rows[0].keys())
+                writer.writerows(row.values() for row in rows)
+            else:
+                writer.writerow(['sin datos'])
+        return Response(stream.getvalue(), mimetype='text/csv; charset=utf-8', headers={'Content-Disposition': 'attachment; filename=el-valle-360-reporte.csv'})
 
     def intelligence_horizon():
         horizon = request.args.get('horizon', default=7, type=int)

@@ -2,11 +2,11 @@
 
 Sistema operativo para una silpanchería/restaurante boliviano. Su valor central es comparar el consumo teórico por receta con el inventario físico para detectar, explicar y prevenir diferencias sin atribuir culpabilidad automáticamente.
 
-## Estado real
+## Estado del MVP
 
-El núcleo actual incluye catálogo oficial, recetas, pedidos mesa/para llevar, comandas por Cocina y Barra, movimientos de inventario, compras, mermas, conteos físicos y cambios de precios. La interfaz incorpora una revisión de diferencias; los ajustes de conciliación permanecen bloqueados hasta implementar autenticación y permisos reales.
+El MVP incluye catálogo y recetas, pedidos de mesa/para llevar, comandas separadas por Cocina y Barra, mesas/cuentas, inventario con descuento único, compras, mermas, conteos físicos, conciliación autorizada, Caja (turnos, pagos manuales, cambio e idempotencia) y cinco interfaces con RBAC.
 
-La aplicación usa datos de demostración reproducibles. No debe utilizarse todavía como sistema de un restaurante real. La interfaz agrupa Inicio, Punto de venta, Cocina y barra, Inventario y Compras y conteos; muestra únicamente datos y operaciones respaldados por el backend.
+ADMIN dispone de reportes de datos reales y CSV: ventas, cobros, pendientes, costo histórico de ingredientes vendidos, margen bruto estimado, mesas, caja, productos y evolución diaria. Inteligencia 360 ofrece alertas explicables, demanda base, compras recomendadas, simulación de rentabilidad y un escenario sintético aislado con modelos locales. No presenta resultados de IA como hechos ni modifica datos automáticamente.
 
 ## Arquitectura y stack
 
@@ -50,7 +50,7 @@ La preparación incluida usa `Dockerfile`, `compose.yaml` y una superposición o
 
 ## Salud y seguridad temporal
 
-`GET /api/health` realiza una comprobación SQLite ligera sin exponer datos ni configuración interna. Antes de habilitar acceso público, Caddy debe proteger todas las rutas mediante HTTP Basic con credenciales configuradas solo en el servidor. La autenticación propia y los permisos siguen pendientes.
+`GET /api/health` realiza una comprobación SQLite ligera sin exponer datos ni configuración interna. Caddy protege el dominio mediante HTTP Basic configurado solo en el servidor. La aplicación cuenta además con sesiones, CSRF y permisos por rol.
 
 ## Acceso y roles
 
@@ -62,7 +62,7 @@ La operación objetivo usa LAN y no requiere internet externo para sus reglas b�
 
 ## Seguridad y limitaciones actuales
 
-Todavía no hay autenticación, sesiones ni permisos aplicados. Las herramientas de respaldo y restauración están preparadas, pero no se han ejecutado ni validado contra el entorno persistente. Las autorizaciones actuales son registros de negocio y no sustituyen control de acceso. Los Google Docs oficiales enlazados por los prompts aún no pudieron verificarse directamente con el lector disponible.
+Las contraseñas demo débiles solo son aceptables detrás de la protección externa temporal. QR y transferencia son registros manuales, no confirmaciones bancarias. El margen mostrado es bruto estimado; no incluye gastos fijos, sueldos, impuestos ni utilidad neta. La operación LAN requiere que el servidor local siga disponible: no existe todavía un cliente completamente offline. Los Google Docs oficiales enlazados por los prompts no pudieron verificarse directamente con el lector disponible.
 
 ## Documentación de diseño
 
@@ -71,3 +71,5 @@ Todavía no hay autenticación, sesiones ni permisos aplicados. Las herramientas
 ## Datos y pruebas
 
 Las migraciones SQL, la adopción segura y las herramientas de backup se documentan en `docs/DATABASE.md`. La diferencia de inventario y sus límites de seguridad están en `docs/INVENTORY-RECONCILIATION.md`; las pruebas aisladas y el smoke test de Docker, en `docs/TESTING.md`.
+
+La guía operativa, arquitectura, IA, despliegue LAN y presentación del jurado están en `docs/USER-GUIDE.md`, `docs/ARCHITECTURE.md`, `docs/AI-AND-PREDICTIONS.md`, `docs/LAN-DEPLOYMENT.md` y `docs/DEMO-GUIDE.md`.

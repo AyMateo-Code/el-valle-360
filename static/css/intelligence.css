@@ -17,3 +17,11 @@
 .synthetic-banner p { margin: .18rem 0 0; font-size: .82rem; }
 @media (max-width: 900px) { .intelligence-grid { grid-template-columns: 1fr; } .intelligence-grid > .panel--wide { grid-column: auto; } }
 @media (max-width: 540px) { .intelligence-tools { align-items: stretch; flex-direction: column; } .simulation-result { grid-template-columns: 1fr; } }
+.report-tools { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; }
+.report-tools .field { min-width: 10rem; }
+.report-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; margin-top: 1rem; }
+.report-metrics .metric { min-height: 5.5rem; padding: 1rem; border: 1px solid var(--color-line); border-radius: var(--radius-sm); background: #fff; }
+.sales-chart { display: flex; height: 9rem; align-items: end; gap: .35rem; margin-bottom: 1rem; padding: .5rem 0; border-bottom: 1px solid var(--color-line); }
+.sales-chart__bar { display: grid; min-width: 1.8rem; flex: 1; align-items: end; justify-items: center; gap: .25rem; color: var(--color-muted); font-size: .68rem; }
+.sales-chart__bar i { display: block; width: min(100%, 2.1rem); min-height: 3px; border-radius: 3px 3px 0 0; background: var(--color-terracotta); }
+@media (max-width: 700px) { .report-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); } .report-tools { align-items: stretch; flex-direction: column; } }

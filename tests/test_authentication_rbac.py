@@ -57,3 +57,17 @@ class AuthenticationRbacTest(unittest.TestCase):
         self.assertTrue(demo['scenario']['synthetic'])
         self.assertEqual(7, len(demo['demand_forecast']['predictions']))
         self.assertEqual(403, self.login('mesero_demo').get('/api/intelligence/alerts').status_code)
+
+    def test_admin_reports_are_filtered_and_exportable(self):
+        admin = self.app.test_client()
+        self.assertEqual(302, admin.post('/login', data={'username': 'admin', 'password': '123'}).status_code)
+        summary = admin.get('/api/reports/summary?start_date=2026-01-01&end_date=2026-12-31')
+        self.assertEqual(200, summary.status_code)
+        self.assertIn('gross_margin_note', summary.get_json())
+        self.assertEqual(200, admin.get('/api/reports/details').status_code)
+        csv_export = admin.get('/api/reports/export.csv')
+        self.assertEqual(200, csv_export.status_code)
+        self.assertIn('text/csv', csv_export.content_type)
+        self.assertIn('El Valle 360', csv_export.get_data(as_text=True))
+        self.assertEqual(400, admin.get('/api/reports/summary?start_date=not-a-date').status_code)
+        self.assertEqual(403, self.login('mesero_demo').get('/api/reports/summary').status_code)
