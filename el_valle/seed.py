@@ -40,8 +40,13 @@ def seed_official_data(connection):
     connection.executemany(
         'INSERT INTO ingredients VALUES (?, ?, ?, ?, ?, ?)', INGREDIENTS
     )
+    # RC2 extends products with catalog-management columns.  Keep the official
+    # seed explicit so a fresh database remains compatible with every later
+    # migration and never depends on physical column order.
     connection.executemany(
-        'INSERT INTO products VALUES (?, ?, ?, ?, ?, ?)', PRODUCTS
+        '''INSERT INTO products
+           (id, name, station, category, sale_price, official_base_cost)
+           VALUES (?, ?, ?, ?, ?, ?)''', PRODUCTS
     )
     for product_id, components in RECIPES.items():
         connection.executemany(
