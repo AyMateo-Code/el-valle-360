@@ -1,0 +1,11 @@
+services:
+  app:
+    networks:
+      proxy:
+        aliases:
+          - el-valle-360-app
+
+networks:
+  proxy:
+    external: true
+    name: proxy

@@ -1,0 +1,19 @@
+# Example only. Do not apply this file to the active Caddy configuration yet.
+# Define EL_VALLE_BASIC_AUTH_USER and EL_VALLE_BASIC_AUTH_HASH in the server environment,
+# never in Git. Generate the password hash with Caddy on the target server.
+
+hackathon.aymateo.com {
+    encode zstd gzip
+
+    basic_auth {
+        {$EL_VALLE_BASIC_AUTH_USER} {$EL_VALLE_BASIC_AUTH_HASH}
+    }
+
+    header {
+        X-Content-Type-Options "nosniff"
+        Referrer-Policy "strict-origin-when-cross-origin"
+        X-Frame-Options "DENY"
+    }
+
+    reverse_proxy el-valle-360-app:8080
+}

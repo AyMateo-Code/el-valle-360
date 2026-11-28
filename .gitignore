@@ -1,0 +1,48 @@
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+htmlcov/
+coverage.xml
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+credentials*
+
+# Runtime data and logs
+data/*.db
+data/*.db-*
+*.sqlite
+*.sqlite3
+*.log
+logs/
+backups/
+tmp/
+*.tmp
+
+# System and editor files
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*~
+
+# Local source copy; the immutable repository copy lives in docs/.
+/FRONTEND-DESIGN-STANDARD.md
+
+# Build artifacts
+dist/
+build/
+*.egg-info/
