@@ -32,3 +32,5 @@ PROMPT-*.md
 FRONTEND-DESIGN-STANDARD.md
 docs
 tests
+
+.http-basic-credentials

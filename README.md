@@ -6,14 +6,14 @@ Sistema operativo para una silpanchería/restaurante boliviano. Su valor central
 
 El núcleo actual incluye catálogo oficial, recetas, pedidos mesa/para llevar, comandas por Cocina y Barra, movimientos de inventario, compras, mermas, conteos físicos, conciliación autorizada y cambios de precios. La interfaz es inicial y no sustituye aún el flujo completo de caja, mesas, pagos, cierres, roles ni continuidad offline.
 
-La aplicación usa datos de demostración reproducibles. No debe utilizarse todavía como sistema de un restaurante real.
+La aplicación usa datos de demostración reproducibles. No debe utilizarse todavía como sistema de un restaurante real. La interfaz agrupa Inicio, Punto de venta, Cocina y barra, Inventario y Compras y conteos; muestra únicamente datos y operaciones respaldados por el backend.
 
 ## Arquitectura y stack
 
 - Python 3.12 como entorno canónico.
 - Flask + Waitress en un único proceso de aplicación.
 - SQLite local, con datos de demo en `data/el_valle.db` durante desarrollo.
-- HTML, CSS, JavaScript nativo y plantillas Jinja.
+- HTML, CSS, JavaScript nativo y plantillas Jinja, con tokens y componentes servidos localmente desde `static/`.
 - scikit-learn reservado para inteligencia local explicable; no se usa una API externa de IA en el núcleo.
 - Docker Compose, Caddy y Cloudflare previstos para un despliegue posterior aislado.
 
