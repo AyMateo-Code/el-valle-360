@@ -143,7 +143,7 @@ class CatalogService:
         adjustment = _money(payload.get('price_adjustment', 0)); adjustments = payload.get('ingredient_adjustments', [])
         option_id = _id('MO')
         with self.connection:
-            self.connection.execute('INSERT INTO modifier_options VALUES(?,?,?,?,?,?,?,?,?)', (option_id, group_id, str(payload.get('name','')).strip(), option_type, str(adjustment), str(payload.get('operational_instruction','')).strip(), 1, _now()))
+            self.connection.execute('INSERT INTO modifier_options VALUES(?,?,?,?,?,?,?,?)', (option_id, group_id, str(payload.get('name','')).strip(), option_type, str(adjustment), str(payload.get('operational_instruction','')).strip(), 1, _now()))
             for item in adjustments:
                 ingredient_id, delta = item.get('ingredient_id'), int(item.get('quantity_delta', 0))
                 if delta == 0 or not self.connection.execute('SELECT id FROM ingredients WHERE id=?', (ingredient_id,)).fetchone(): raise BusinessError('Ajuste de ingrediente inválido.')
@@ -183,7 +183,7 @@ class CatalogService:
         if ends < starts: raise BusinessError('La vigencia es inválida.')
         mode = payload.get('allowed_mode', 'ambas')
         if mode not in ('mesa','para_llevar','ambas'): raise BusinessError('Modalidad promocional inválida.')
-        promo_id, code, moment = _id('PROM'), _id('PROM')
+        promo_id, code, moment = _id('PROM'), _id('PROM'), _now()
         items = self._promotion_items(payload.get('items', []))
         with self.connection:
             self.connection.execute('INSERT INTO promotions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (promo_id, code, str(payload.get('name','')).strip(), str(payload.get('description','')).strip(), str(_money(payload.get('sale_price'))), starts.isoformat(), ends.isoformat(), payload.get('status','draft'), mode, payload.get('max_sales'), payload.get('max_per_order'), actor, moment, moment))
