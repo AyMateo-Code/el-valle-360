@@ -159,7 +159,7 @@ class CatalogService:
     def effective_line(self, product_id, quantity, option_ids=(), note=''):
         product = self._product(product_id, sellable=True); quantity = _quantity(quantity)
         recipe, selected = self._recipe(product_id), list(option_ids)
-        permitted = {row['group_id']: dict(row) for row in self.connection.execute('''SELECT g.* FROM product_modifier_groups pg JOIN modifier_groups g ON g.id=pg.group_id WHERE pg.product_id=? AND g.active=1''', (product_id,))}
+        permitted = {row['id']: dict(row) for row in self.connection.execute('''SELECT g.* FROM product_modifier_groups pg JOIN modifier_groups g ON g.id=pg.group_id WHERE pg.product_id=? AND g.active=1''', (product_id,))}
         selections = {}
         option_rows = []
         for option_id in selected:
@@ -186,7 +186,7 @@ class CatalogService:
         promo_id, code, moment = _id('PROM'), _id('PROM'), _now()
         items = self._promotion_items(payload.get('items', []))
         with self.connection:
-            self.connection.execute('INSERT INTO promotions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (promo_id, code, str(payload.get('name','')).strip(), str(payload.get('description','')).strip(), str(_money(payload.get('sale_price'))), starts.isoformat(), ends.isoformat(), payload.get('status','draft'), mode, payload.get('max_sales'), payload.get('max_per_order'), actor, moment, moment))
+            self.connection.execute('INSERT INTO promotions VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)', (promo_id, code, str(payload.get('name','')).strip(), str(payload.get('description','')).strip(), str(_money(payload.get('sale_price'))), starts.isoformat(), ends.isoformat(), payload.get('status','draft'), mode, payload.get('max_sales'), payload.get('max_per_order'), actor, moment, moment))
             self.connection.executemany('INSERT INTO promotion_items VALUES(?,?,?)', [(promo_id, product_id, qty) for product_id, qty in items.items()])
         return {'id': promo_id, 'code': code}
 
