@@ -71,3 +71,18 @@ class AuthenticationRbacTest(unittest.TestCase):
         self.assertIn('El Valle 360', csv_export.get_data(as_text=True))
         self.assertEqual(400, admin.get('/api/reports/summary?start_date=not-a-date').status_code)
         self.assertEqual(403, self.login('mesero_demo').get('/api/reports/summary').status_code)
+
+    def test_rc2_catalog_context_and_blind_count_permissions(self):
+        admin = self.app.test_client()
+        self.assertEqual(302, admin.post('/login', data={'username': 'admin', 'password': '123'}).status_code)
+        token = admin.get('/api/session').get_json()['csrf_token']
+        created = admin.post('/api/products', json={'name': 'Prueba API', 'station': 'Cocina', 'category': 'plato', 'sale_price': '19', 'active': True, 'recipe': [{'ingredient_id': 'INS-04', 'quantity': 1}]}, headers={'X-CSRF-Token': token})
+        self.assertEqual(201, created.status_code)
+        self.assertEqual(200, admin.get('/api/products').status_code)
+        blind = admin.post('/api/inventory/counts', json={'ingredient_ids': ['INS-01'], 'assigned_to': 'cocina'}, headers={'X-CSRF-Token': token})
+        self.assertEqual(201, blind.status_code)
+        session_id = blind.get_json()['id']
+        kitchen = self.login('cocina_demo')
+        work = kitchen.get(f'/api/inventory/counts/{session_id}')
+        self.assertEqual(403, work.status_code)  # assignment uses username, not the role label
+        self.assertEqual(403, self.login('mesero_demo').get('/api/products').status_code)

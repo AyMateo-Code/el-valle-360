@@ -2,6 +2,8 @@
 
 ## Propósito y problema
 
+Las reglas comerciales vigentes de RC2 están en `docs/FUNCTIONAL-REQUIREMENTS-RC2.md`: la ocupación de mesa es independiente del pago, los pedidos admiten personalizaciones y promociones con recetas efectivas, y los conteos ciegos se protegen desde backend.
+
 El Valle 360 es un sistema operativo para una silpanchería/restaurante boliviano. Su diferenciador es comparar consumo teórico por receta con inventario físico para detectar, explicar y prevenir diferencias sin acusar a personas sin evidencia.
 
 ## Propuesta de valor

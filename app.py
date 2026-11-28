@@ -10,6 +10,10 @@ from el_valle.database import connect, initialize
 from el_valle.intelligence import demand_baseline, inventory_alerts, profitability_simulation, purchase_recommendations
 from el_valle.intelligence_ml import synthetic_intelligence_demo
 from el_valle.reporting import report_details, reporting_snapshot
+from el_valle.catalog import CatalogService
+from el_valle.context_intelligence import (configure_restaurant, contextual_demand,
+    contextual_purchase_recommendations, create_event, create_source, list_events,
+    restaurant_configuration, synthetic_contextual_demo)
 from el_valle.seed import seed_demo_tables, seed_official_data
 from el_valle.service import BusinessError, RestaurantService
 
@@ -41,6 +45,8 @@ def create_app(configuration=None):
     def service():
         if 'database' not in g: g.database = connect(application.config['DATABASE'])
         return RestaurantService(g.database)
+
+    def catalog(): return CatalogService(service().connection)
 
     @application.teardown_appcontext
     def close_database(_error):
@@ -114,6 +120,104 @@ def create_app(configuration=None):
     @application.get('/api/variances')
     @require('ADMIN')
     def variances(): return jsonify(service().variance_candidates())
+
+    @application.get('/api/products')
+    @require('ADMIN')
+    def products(): return jsonify(catalog().products(include_inactive=True))
+
+    @application.post('/api/products')
+    @require('ADMIN')
+    @csrf
+    def create_product():
+        try: return jsonify(catalog().create_product(request.get_json(force=True), g.user['username'])), 201
+        except (BusinessError, ValueError, KeyError) as exc: return error(str(exc), 400)
+
+    @application.patch('/api/products/<product_id>')
+    @require('ADMIN')
+    @csrf
+    def patch_product(product_id):
+        try: return jsonify(catalog().update_product(product_id, request.get_json(force=True), g.user['username']))
+        except (BusinessError, ValueError, KeyError) as exc: return error(str(exc), 400)
+
+    @application.post('/api/products/<product_id>/recipes')
+    @require('ADMIN')
+    @csrf
+    def replace_product_recipe(product_id):
+        payload = request.get_json(force=True)
+        try: return jsonify(catalog().replace_recipe(product_id, payload.get('recipe', []), g.user['username'], payload.get('reason', 'Edición administrativa')))
+        except (BusinessError, ValueError, KeyError) as exc: return error(str(exc), 400)
+
+    @application.get('/api/products/<product_id>/modifiers')
+    @require('ADMIN', 'WAITER', 'CASHIER')
+    def product_modifiers(product_id):
+        try:
+            catalog()._product(product_id)
+            rows = service().connection.execute('''SELECT g.id group_id,g.name group_name,g.selection_mode,g.required,g.min_selections,g.max_selections,
+                o.id option_id,o.name,o.option_type,o.price_adjustment,o.operational_instruction
+                FROM product_modifier_groups pg JOIN modifier_groups g ON g.id=pg.group_id
+                JOIN modifier_options o ON o.group_id=g.id WHERE pg.product_id=? AND g.active=1 AND o.active=1
+                ORDER BY pg.display_order,o.name''', (product_id,)).fetchall()
+            return jsonify([dict(row) for row in rows])
+        except BusinessError as exc: return error(str(exc), 404)
+
+    @application.post('/api/modifier-groups')
+    @require('ADMIN')
+    @csrf
+    def modifier_group():
+        try: return jsonify(catalog().create_modifier_group(request.get_json(force=True))), 201
+        except (BusinessError, ValueError, KeyError) as exc: return error(str(exc), 400)
+
+    @application.post('/api/modifier-groups/<group_id>/options')
+    @require('ADMIN')
+    @csrf
+    def modifier_option(group_id):
+        try: return jsonify(catalog().create_modifier_option(group_id, request.get_json(force=True))), 201
+        except (BusinessError, ValueError, KeyError) as exc: return error(str(exc), 400)
+
+    @application.get('/api/promotions')
+    @require('ADMIN')
+    def promotions():
+        return jsonify([dict(row) | {'computed_status': catalog().promotion_status(row)} for row in service().connection.execute('SELECT * FROM promotions ORDER BY starts_at DESC')])
+
+    @application.post('/api/promotions')
+    @require('ADMIN')
+    @csrf
+    def create_promotion():
+        try: return jsonify(catalog().create_promotion(request.get_json(force=True), g.user['username'])), 201
+        except (BusinessError, ValueError, KeyError) as exc: return error(str(exc), 400)
+
+    @application.get('/api/promotions/available')
+    @require('ADMIN', 'WAITER', 'CASHIER')
+    def available_promotions():
+        mode = request.args.get('service_mode', 'mesa')
+        if mode not in ('mesa', 'para_llevar'): return error('Modalidad inválida.', 400)
+        return jsonify(catalog().available_promotions(mode))
+
+    @application.get('/api/tables/<int:table_id>/accounts')
+    @require('ADMIN', 'WAITER', 'CASHIER')
+    def table_accounts(table_id):
+        return jsonify([item for item in service().accounts() if item['table_id'] == table_id])
+
+    @application.post('/api/tables/<int:table_id>/occupy')
+    @require('ADMIN', 'WAITER')
+    @csrf
+    def occupy_table(table_id):
+        try: return jsonify(service().occupy_table(table_id, g.user['username']))
+        except BusinessError as exc: return error(str(exc), 400)
+
+    @application.post('/api/tables/<int:table_id>/cleaning')
+    @require('ADMIN', 'WAITER')
+    @csrf
+    def table_cleaning(table_id):
+        try: return jsonify(service().mark_table_cleaning(table_id, g.user['username']))
+        except BusinessError as exc: return error(str(exc), 400)
+
+    @application.post('/api/tables/<int:table_id>/release')
+    @require('ADMIN', 'WAITER')
+    @csrf
+    def table_release(table_id):
+        try: return jsonify(service().release_table(table_id, g.user['username']))
+        except BusinessError as exc: return error(str(exc), 400)
 
     def report_period():
         return request.args.get('start_date'), request.args.get('end_date')
@@ -222,9 +326,98 @@ def create_app(configuration=None):
             return error('El escenario sintético admite 30, 60 o 90 días.', 400)
         return jsonify(synthetic_intelligence_demo(days=days))
 
+    @application.get('/api/intelligence/contextual-demand')
+    @require('ADMIN')
+    def intelligence_contextual_demand():
+        try: return jsonify(contextual_demand(service().connection, intelligence_horizon(), request.args.get('as_of')))
+        except ValueError as exc: return error(str(exc), 400)
+
+    @application.get('/api/intelligence/contextual-purchases')
+    @require('ADMIN')
+    def intelligence_contextual_purchases():
+        try: return jsonify(contextual_purchase_recommendations(service().connection, intelligence_horizon(), request.args.get('as_of')))
+        except ValueError as exc: return error(str(exc), 400)
+
+    @application.get('/api/intelligence/events')
+    @require('ADMIN')
+    def intelligence_events():
+        try: return jsonify(list_events(service().connection, request.args.get('start_date'), request.args.get('end_date')))
+        except ValueError as exc: return error(str(exc), 400)
+
+    @application.get('/api/intelligence/risks')
+    @require('ADMIN')
+    def intelligence_risks():
+        try: return jsonify(list_events(service().connection, request.args.get('start_date'), request.args.get('end_date'), risks_only=True))
+        except ValueError as exc: return error(str(exc), 400)
+
+    @application.get('/api/intelligence/contextual-demo')
+    @require('ADMIN')
+    def intelligence_contextual_demo(): return jsonify(synthetic_contextual_demo())
+
+    @application.get('/api/settings/restaurant')
+    @require('ADMIN')
+    def restaurant_settings(): return jsonify(restaurant_configuration(service().connection))
+
+    @application.patch('/api/settings/restaurant')
+    @require('ADMIN')
+    @csrf
+    def patch_restaurant_settings():
+        try: return jsonify(configure_restaurant(service().connection, request.get_json(force=True), g.user['username']))
+        except ValueError as exc: return error(str(exc), 400)
+
+    @application.post('/api/intelligence/sources')
+    @require('ADMIN')
+    @csrf
+    def intelligence_source():
+        payload = request.get_json(force=True)
+        try: return jsonify(create_source(service().connection, payload.get('name'), payload.get('source_type', 'manual'), payload.get('base_url'))), 201
+        except ValueError as exc: return error(str(exc), 400)
+
+    @application.post('/api/intelligence/events')
+    @require('ADMIN')
+    @csrf
+    def intelligence_event():
+        try: return jsonify(create_event(service().connection, request.get_json(force=True), g.user['username'])), 201
+        except ValueError as exc: return error(str(exc), 400)
+
     @application.get('/api/counts')
     @require('ADMIN')
     def counts(): return jsonify(service().count_records(request.args.get('status'), request.args.get('difference_type'), request.args.get('ingredient_id')))
+
+    @application.post('/api/inventory/counts')
+    @require('ADMIN')
+    @csrf
+    def create_blind_count():
+        payload = request.get_json(force=True)
+        try: return jsonify(service().create_blind_count_session(payload.get('ingredient_ids'), payload.get('assigned_to'), g.user['username'], payload.get('station'), payload.get('parent_session_id'))), 201
+        except BusinessError as exc: return error(str(exc), 400)
+
+    @application.get('/api/inventory/counts/<session_id>')
+    @require('ADMIN', 'WAITER', 'KITCHEN', 'BAR', 'CASHIER')
+    def blind_count_work(session_id):
+        try: return jsonify(service().blind_count_work(session_id, g.user['username']))
+        except BusinessError as exc: return error(str(exc), 403)
+
+    @application.post('/api/inventory/counts/<session_id>/items/<ingredient_id>')
+    @require('ADMIN', 'WAITER', 'KITCHEN', 'BAR', 'CASHIER')
+    @csrf
+    def submit_blind_count(session_id, ingredient_id):
+        payload = request.get_json(force=True)
+        try: return jsonify(service().submit_blind_count_item(session_id, ingredient_id, payload.get('physical_quantity'), payload.get('observation'), g.user['username']))
+        except BusinessError as exc: return error(str(exc), 400)
+
+    @application.post('/api/inventory/counts/<session_id>/submit')
+    @require('ADMIN', 'WAITER', 'KITCHEN', 'BAR', 'CASHIER')
+    @csrf
+    def finalize_blind_count(session_id):
+        try: return jsonify(service().finalize_blind_count_session(session_id, g.user['username'], request.get_json(force=True).get('note')))
+        except BusinessError as exc: return error(str(exc), 400)
+
+    @application.get('/api/inventory/counts/<session_id>/results')
+    @require('ADMIN')
+    def blind_count_results(session_id):
+        try: return jsonify(service().blind_count_results(session_id))
+        except BusinessError as exc: return error(str(exc), 404)
 
     @application.get('/api/counts/<int:count_id>')
     @require('ADMIN')

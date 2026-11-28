@@ -2,6 +2,8 @@
 
 ## Coordinación y alcance
 
+- RC2 se rige adicionalmente por `docs/FUNCTIONAL-REQUIREMENTS-RC2.md`; sus reglas comerciales prevalecen sobre descripciones anteriores incompatibles.
+
 - El desarrollo se organiza en bloques numerados aprobados por el agente coordinador técnico (ChatGPT).
 - Codex ejecuta únicamente el alcance del bloque vigente y dirige sus reportes al coordinador.
 - Cada bloque declara objetivos, alcance, criterios de aceptación, cambios, pruebas, riesgos y pendientes.

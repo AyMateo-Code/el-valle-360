@@ -28,7 +28,7 @@ class CashierServiceTest(unittest.TestCase):
         self.service.request_payment(account['id'], 'mesero')
         return account
 
-    def test_payment_is_idempotent_and_releases_table(self):
+    def test_payment_is_idempotent_and_keeps_table_physically_occupied(self):
         account = self._account_pending_payment()
         shift = self.service.open_cash_shift('caja', '10')
         payment = self.service.record_payment(account['id'], shift['id'], 'efectivo', '30', 'payment-key', 'caja')
@@ -38,7 +38,9 @@ class CashierServiceTest(unittest.TestCase):
         self.assertEqual(payment['id'], replay['id'])
         self.assertEqual(1, self.connection.execute('SELECT COUNT(*) FROM payments').fetchone()[0])
         self.assertEqual('pagada', self.connection.execute('SELECT status FROM accounts WHERE id = ?', (account['id'],)).fetchone()[0])
-        self.assertIsNone(next(table for table in self.service.tables() if table['id'] == account['table_id'])['account_id'])
+        table = next(table for table in self.service.tables() if table['id'] == account['table_id'])
+        self.assertIsNone(table['account_id'])
+        self.assertEqual('pagada_presentes', table['physical_status'])
 
     def test_unknown_or_paid_account_cannot_create_payment(self):
         shift = self.service.open_cash_shift('caja', '0')

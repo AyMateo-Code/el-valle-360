@@ -97,7 +97,11 @@ class RestaurantService:
         return money(total)
 
     def menu(self, include_costs=True):
-        products = self.connection.execute('SELECT * FROM products ORDER BY id').fetchall()
+        # RC2 only exposes active catalog items whose recipe can be valued.  The
+        # check is server-side so inactive drafts cannot be sold by a crafted UI.
+        products = self.connection.execute('''SELECT * FROM products
+            WHERE active = 1 AND EXISTS (SELECT 1 FROM recipes r WHERE r.product_id = products.id)
+            ORDER BY id''').fetchall()
         result = []
         for row in products:
             item = dict(row)
@@ -153,22 +157,105 @@ class RestaurantService:
             raise
         return self.order_summary(order_id)
 
+    def _active_table_session(self, table_id):
+        return self.connection.execute("""SELECT * FROM table_sessions
+            WHERE table_id = ? AND status != 'liberada' ORDER BY opened_at DESC LIMIT 1""", (table_id,)).fetchone()
+
+    def _table_financial_status(self, table_id):
+        return self.connection.execute("""SELECT status FROM accounts WHERE table_id = ?
+            AND status IN ('abierta', 'pendiente_cobro') ORDER BY created_at DESC LIMIT 1""", (table_id,)).fetchone()
+
+    def occupy_table(self, table_id, actor):
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            table = self.connection.execute('SELECT id, label FROM restaurant_tables WHERE id=? AND active=1', (table_id,)).fetchone()
+            if table is None:
+                raise BusinessError('Mesa inexistente o inactiva.')
+            existing = self._active_table_session(table_id)
+            if existing:
+                self.connection.execute('COMMIT')
+                return {**dict(existing), 'reused': True}
+            session_id = str(uuid4())
+            self.connection.execute("""INSERT INTO table_sessions
+                (id, table_id, status, opened_by, opened_at) VALUES (?, ?, 'ocupada', ?, ?)""", (session_id, table_id, actor, now()))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'id': session_id, 'table_id': table_id, 'status': 'ocupada', 'reused': False}
+
+    def mark_table_cleaning(self, table_id, actor):
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            session = self._active_table_session(table_id)
+            if session is None:
+                raise BusinessError('La mesa no tiene una ocupación activa.')
+            if self._table_financial_status(table_id):
+                raise BusinessError('No puedes marcar limpieza mientras exista una cuenta pendiente.')
+            pending = self.connection.execute("""SELECT 1 FROM tickets t JOIN orders o ON o.id=t.order_id
+                JOIN accounts a ON a.id=o.account_id WHERE a.table_session_id=?
+                AND t.status != 'entregado' LIMIT 1""", (session['id'],)).fetchone()
+            if pending:
+                raise BusinessError('No puedes marcar limpieza mientras existan comandas sin entregar.')
+            self.connection.execute("UPDATE table_sessions SET status='pendiente_limpieza', closing_note=? WHERE id=?", ('Marcada por ' + actor, session['id']))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'table_id': table_id, 'status': 'pendiente_limpieza'}
+
+    def release_table(self, table_id, actor):
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            session = self._active_table_session(table_id)
+            if session is None:
+                raise BusinessError('La mesa ya está libre.')
+            if session['status'] != 'pendiente_limpieza':
+                raise BusinessError('La mesa debe estar pendiente de limpieza antes de liberarla.')
+            if self._table_financial_status(table_id):
+                raise BusinessError('No puedes liberar una mesa con una cuenta pendiente o deuda.')
+            self.connection.execute("""UPDATE table_sessions SET status='liberada', closed_at=?,
+                closing_note=COALESCE(closing_note || ' · ', '') || ? WHERE id=?""", (now(), 'Liberada por ' + actor, session['id']))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'table_id': table_id, 'status': 'libre'}
+
     def tables(self):
-        return [dict(row) for row in self.connection.execute('''SELECT t.id, t.label, t.active, a.id AS account_id, a.status AS account_status,
-            COALESCE(SUM(o.total), 0) AS account_total FROM restaurant_tables t LEFT JOIN accounts a ON a.table_id = t.id AND a.status IN ('abierta','pendiente_cobro')
-            LEFT JOIN orders o ON o.account_id = a.id GROUP BY t.id ORDER BY CAST(t.label AS INTEGER), t.label''')]
+        rows = self.connection.execute('''SELECT t.id, t.label, t.active, s.id AS table_session_id,
+            s.status AS physical_status, a.id AS account_id, a.status AS account_status,
+            COALESCE(SUM(o.total), 0) AS account_total
+            FROM restaurant_tables t
+            LEFT JOIN table_sessions s ON s.table_id=t.id AND s.status != 'liberada'
+            LEFT JOIN accounts a ON a.table_id=t.id AND a.status IN ('abierta','pendiente_cobro')
+            LEFT JOIN orders o ON o.account_id=a.id
+            GROUP BY t.id ORDER BY CAST(t.label AS INTEGER), t.label''').fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item['physical_status'] = item['physical_status'] or 'libre'
+            item['financial_status'] = item['account_status'] or ('pagada' if item['physical_status'] == 'pagada_presentes' else None)
+            result.append(item)
+        return result
 
     def open_account(self, service_mode, waiter_username, table_id=None):
         if service_mode not in ('mesa', 'para_llevar'): raise BusinessError('Modalidad inválida.')
         self.connection.execute('BEGIN IMMEDIATE')
         try:
+            table_session_id = None
             if service_mode == 'mesa':
                 table = self.connection.execute('SELECT id, label FROM restaurant_tables WHERE id = ? AND active = 1', (table_id,)).fetchone()
                 if table is None: raise BusinessError('Mesa inexistente o inactiva.')
                 existing = self.connection.execute("SELECT id, status FROM accounts WHERE table_id = ? AND status IN ('abierta','pendiente_cobro')", (table_id,)).fetchone()
                 if existing: self.connection.execute('COMMIT'); return dict(existing, reused=True, table_id=table_id)
+                session = self._active_table_session(table_id)
+                if session is None:
+                    table_session_id = str(uuid4())
+                    self.connection.execute("""INSERT INTO table_sessions (id, table_id, status, opened_by, opened_at)
+                        VALUES (?, ?, 'ocupada', ?, ?)""", (table_session_id, table_id, waiter_username, now()))
+                else:
+                    table_session_id = session['id']
+                    self.connection.execute("UPDATE table_sessions SET status='ocupada' WHERE id=?", (table_session_id,))
             account_id = str(uuid4())
-            self.connection.execute('INSERT INTO accounts (id, table_id, service_mode, waiter_username, created_at) VALUES (?, ?, ?, ?, ?)', (account_id, table_id if service_mode == 'mesa' else None, service_mode, waiter_username, now()))
+            self.connection.execute('INSERT INTO accounts (id, table_id, service_mode, waiter_username, created_at, table_session_id) VALUES (?, ?, ?, ?, ?, ?)', (account_id, table_id if service_mode == 'mesa' else None, service_mode, waiter_username, now(), table_session_id))
             self.connection.execute('COMMIT')
         except Exception:
             self.connection.execute('ROLLBACK'); raise
@@ -220,7 +307,13 @@ class RestaurantService:
             if method != 'efectivo': received = total
             payment_id, change = str(uuid4()), money(received-total if method == 'efectivo' else 0)
             self.connection.execute('INSERT INTO payments (id, account_id, shift_id, method, amount, received_amount, change_amount, idempotency_key, cashier_username, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', (payment_id, account_id, shift_id, method, str(total), str(received), str(change), idempotency_key, cashier_username, now()))
-            self.connection.execute("UPDATE accounts SET status='pagada', closed_at=? WHERE id=?", (now(), account_id)); self.connection.execute('COMMIT')
+            self.connection.execute("UPDATE accounts SET status='pagada', closed_at=? WHERE id=?", (now(), account_id))
+            table_session = self.connection.execute('SELECT table_id, table_session_id FROM accounts WHERE id=?', (account_id,)).fetchone()
+            if table_session and table_session['table_session_id']:
+                active = self.connection.execute("SELECT 1 FROM accounts WHERE table_session_id=? AND status IN ('abierta','pendiente_cobro') LIMIT 1", (table_session['table_session_id'],)).fetchone()
+                if not active:
+                    self.connection.execute("UPDATE table_sessions SET status='pagada_presentes' WHERE id=? AND status='ocupada'", (table_session['table_session_id'],))
+            self.connection.execute('COMMIT')
         except Exception: self.connection.execute('ROLLBACK'); raise
         return {'id': payment_id, 'amount': str(total), 'change_amount': str(change), 'method': method}
 
@@ -385,6 +478,104 @@ class RestaurantService:
 
     def variance_candidates(self):
         return self.count_records(status='pendiente_revision')
+
+    def create_blind_count_session(self, ingredient_ids, assigned_to, created_by, station=None, parent_session_id=None):
+        identifiers = list(dict.fromkeys(ingredient_ids or []))
+        if not identifiers:
+            raise BusinessError('Selecciona al menos un insumo para el conteo.')
+        if not str(assigned_to).strip():
+            raise BusinessError('El conteo necesita un responsable.')
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            if parent_session_id:
+                parent = self.connection.execute('SELECT * FROM blind_count_sessions WHERE id=?', (parent_session_id,)).fetchone()
+                if parent is None or parent['status'] != 'finalizada':
+                    raise BusinessError('El segundo conteo requiere una sesión finalizada.')
+                if parent['assigned_to'] == assigned_to:
+                    raise BusinessError('El segundo conteo necesita un responsable diferente.')
+            ingredients = []
+            for ingredient_id in identifiers:
+                row = self.connection.execute('SELECT id, stock_quantity FROM ingredients WHERE id=?', (ingredient_id,)).fetchone()
+                if row is None:
+                    raise BusinessError('Insumo inexistente: ' + str(ingredient_id))
+                movement_id = self.connection.execute('SELECT COALESCE(MAX(id), 0) FROM inventory_movements WHERE ingredient_id=?', (ingredient_id,)).fetchone()[0]
+                ingredients.append((row, movement_id))
+            session_id = str(uuid4())
+            self.connection.execute("""INSERT INTO blind_count_sessions
+                (id, status, assigned_to, created_by, station, parent_session_id, created_at)
+                VALUES (?, 'abierta', ?, ?, ?, ?, ?)""", (session_id, assigned_to, created_by, station, parent_session_id, now()))
+            self.connection.executemany("""INSERT INTO blind_count_items
+                (session_id, ingredient_id, expected_quantity, expected_movement_id)
+                VALUES (?, ?, ?, ?)""", [(session_id, row['id'], row['stock_quantity'], movement_id) for row, movement_id in ingredients])
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'id': session_id, 'status': 'abierta', 'assigned_to': assigned_to, 'items': len(ingredients)}
+
+    def blind_count_work(self, session_id, actor):
+        session = self.connection.execute("SELECT id, status, assigned_to, station, created_at FROM blind_count_sessions WHERE id=?", (session_id,)).fetchone()
+        if session is None or session['assigned_to'] != actor:
+            raise BusinessError('Conteo ciego no disponible para este responsable.')
+        # Deliberately excludes theoretical stock, movement snapshots and costs.
+        items = self.connection.execute('''SELECT b.ingredient_id, i.name, i.unit, b.physical_quantity,
+            b.observation, b.submitted_at FROM blind_count_items b JOIN ingredients i ON i.id=b.ingredient_id
+            WHERE b.session_id=? ORDER BY i.name''', (session_id,)).fetchall()
+        return {'id': session['id'], 'status': session['status'], 'station': session['station'], 'created_at': session['created_at'], 'items': [dict(row) for row in items]}
+
+    def submit_blind_count_item(self, session_id, ingredient_id, physical_quantity, observation, actor):
+        amount = whole_quantity(physical_quantity, 'La cantidad física', allow_zero=True)
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            session = self.connection.execute("SELECT * FROM blind_count_sessions WHERE id=? AND status='abierta'", (session_id,)).fetchone()
+            if session is None or session['assigned_to'] != actor:
+                raise BusinessError('Conteo ciego no disponible para este responsable.')
+            item = self.connection.execute('SELECT * FROM blind_count_items WHERE session_id=? AND ingredient_id=?', (session_id, ingredient_id)).fetchone()
+            if item is None:
+                raise BusinessError('Insumo no asignado a este conteo.')
+            if item['submitted_at'] is not None:
+                raise BusinessError('Este valor ya fue presentado y no puede modificarse silenciosamente.')
+            self.connection.execute('''UPDATE blind_count_items SET physical_quantity=?, observation=?,
+                submitted_by=?, submitted_at=? WHERE id=?''', (amount, str(observation or '').strip(), actor, now(), item['id']))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'session_id': session_id, 'ingredient_id': ingredient_id, 'submitted': True}
+
+    def finalize_blind_count_session(self, session_id, actor, note=''):
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            session = self.connection.execute("SELECT * FROM blind_count_sessions WHERE id=? AND status='abierta'", (session_id,)).fetchone()
+            if session is None or session['assigned_to'] != actor:
+                raise BusinessError('Conteo ciego no disponible para este responsable.')
+            items = self.connection.execute('SELECT * FROM blind_count_items WHERE session_id=? ORDER BY id', (session_id,)).fetchall()
+            if not items or any(item['submitted_at'] is None for item in items):
+                raise BusinessError('Debes presentar todos los insumos antes de finalizar el conteo.')
+            for item in items:
+                cursor = self.connection.execute('''INSERT INTO counts
+                    (ingredient_id, expected_quantity, physical_quantity, counted_by, counted_at, expected_movement_id)
+                    VALUES (?, ?, ?, ?, ?, ?)''', (item['ingredient_id'], item['expected_quantity'], item['physical_quantity'], actor, now(), item['expected_movement_id']))
+                self.connection.execute('UPDATE blind_count_items SET count_id=? WHERE id=?', (cursor.lastrowid, item['id']))
+            self.connection.execute("UPDATE blind_count_sessions SET status='finalizada', finalized_at=?, note=? WHERE id=?", (now(), str(note or '').strip(), session_id))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK'); raise
+        return {'id': session_id, 'status': 'finalizada', 'items': len(items)}
+
+    def blind_count_results(self, session_id):
+        session = self.connection.execute('SELECT * FROM blind_count_sessions WHERE id=?', (session_id,)).fetchone()
+        if session is None:
+            raise BusinessError('Sesión de conteo inexistente.')
+        rows = self.connection.execute('''SELECT b.*, i.name, i.unit, i.unit_cost FROM blind_count_items b
+            JOIN ingredients i ON i.id=b.ingredient_id WHERE b.session_id=? ORDER BY i.name''', (session_id,)).fetchall()
+        results = []
+        for row in rows:
+            item = dict(row)
+            if item['physical_quantity'] is not None:
+                item = self._count_metrics({**item, 'expected_quantity': item['expected_quantity'], 'physical_quantity': item['physical_quantity']})
+            later = self.connection.execute('SELECT 1 FROM inventory_movements WHERE ingredient_id=? AND id>? LIMIT 1', (item['ingredient_id'], item['expected_movement_id'])).fetchone()
+            item['has_later_movements'] = bool(later)
+            results.append(item)
+        return {**dict(session), 'items': results}
 
     def capacity(self, product_id):
         product = self.connection.execute('SELECT name FROM products WHERE id = ?', (product_id,)).fetchone()
