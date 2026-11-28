@@ -15,6 +15,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY app.py ./
 COPY el_valle ./el_valle
 COPY templates ./templates
+COPY static ./static
 
 RUN mkdir /data && chown -R app:app /app /data
 
