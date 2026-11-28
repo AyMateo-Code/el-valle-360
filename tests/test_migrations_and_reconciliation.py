@@ -21,7 +21,7 @@ class MigrationAndReconciliationTest(unittest.TestCase):
         initialize(self.connection)
         seed_official_data(self.connection)
         seed_official_data(self.connection)
-        self.assertEqual(['001', '002'], [row['version'] for row in migration_status(self.connection)])
+        self.assertEqual(['001', '002', '003'], [row['version'] for row in migration_status(self.connection)])
         self.assertEqual(13, self.connection.execute('SELECT COUNT(*) FROM ingredients').fetchone()[0])
         self.assertEqual(5, self.connection.execute('SELECT COUNT(*) FROM products').fetchone()[0])
 
@@ -69,11 +69,11 @@ class MigrationAndReconciliationTest(unittest.TestCase):
         count = service.record_count('INS-01', 2400, 'cajero')
         service.record_purchase('INS-01', 1, '0.0500', 'PROV-01', 'TEST-001')
         with self.assertRaisesRegex(BusinessError, 'movimientos posteriores'):
-            service.reconcile_count(count['id'], ['jefe'], 'jefe demo', 'Verificación')
+            service.reconcile_count(count['id'], 'admin_demo', 'Verificación')
         fresh = service.record_count('INS-02', 4900, 'cajero')
-        service.reconcile_count(fresh['id'], ['jefe'], 'jefe demo', 'Conteo verificado')
+        service.reconcile_count(fresh['id'], 'admin_demo', 'Conteo verificado')
         with self.assertRaisesRegex(BusinessError, 'ya fue conciliado'):
-            service.reconcile_count(fresh['id'], ['jefe'], 'jefe demo', 'Segundo intento')
+            service.reconcile_count(fresh['id'], 'admin_demo', 'Segundo intento')
 
     def test_legacy_count_without_snapshot_cannot_be_reconciled(self):
         _execute_sql(
@@ -111,8 +111,7 @@ class MigrationAndReconciliationTest(unittest.TestCase):
         with self.assertRaisesRegex(BusinessError, 'nuevo conteo'):
             service.reconcile_count(
                 count_id,
-                ['jefe'],
-                'jefe demo',
+                'admin_demo',
                 'Intento de conciliacion heredada',
             )
 
@@ -155,8 +154,7 @@ class MigrationAndReconciliationTest(unittest.TestCase):
 
         result = service.reconcile_count(
             count['id'],
-            ['jefe'],
-            'jefe demo',
+            'admin_demo',
             'Conteo nuevo con evidencia valida',
         )
 

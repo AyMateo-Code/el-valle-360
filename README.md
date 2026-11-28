@@ -52,6 +52,10 @@ La preparación incluida usa `Dockerfile`, `compose.yaml` y una superposición o
 
 `GET /api/health` realiza una comprobación SQLite ligera sin exponer datos ni configuración interna. Antes de habilitar acceso público, Caddy debe proteger todas las rutas mediante HTTP Basic con credenciales configuradas solo en el servidor. La autenticación propia y los permisos siguen pendientes.
 
+## Acceso y roles
+
+La aplicación requiere una sesión persistente con CSRF. ADMIN, WAITER, KITCHEN, BAR y CASHIER reciben interfaces y APIs filtradas por backend. Las cuentas demo solo se crean mediante `scripts/provision_demo_users.py` en un servidor configurado en modo demo; sus contraseñas nunca están versionadas. La especificación está en `docs/ROLES-AND-PERMISSIONS.md`.
+
 ## Datos, conectividad y verificación
 
 La operación objetivo usa LAN y no requiere internet externo para sus reglas básicas. No hay APIs externas de IA necesarias. La verificación funcional se realiza exclusivamente en el entorno autorizado del hackathon, no en localhost.

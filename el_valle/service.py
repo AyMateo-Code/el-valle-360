@@ -84,26 +84,6 @@ class RestaurantService:
             (ingredient_id, delta, movement_type, reference_type, reference_id, reason, actor, now()),
         )
 
-    def authorize_sensitive_action(self, action_type, reference_id, available_approvers, authorized_by, reason):
-        if not str(reason).strip():
-            raise BusinessError('La autorización necesita un motivo.')
-        selected_role = self._selected_role(available_approvers)
-        with self.connection:
-            cursor = self.connection.execute(
-                '''INSERT INTO authorizations
-                   (action_type, reference_id, authorized_role, authorized_by, reason, created_at)
-                   VALUES (?, ?, ?, ?, ?, ?)''',
-                (action_type, reference_id, selected_role, authorized_by, reason, now()),
-            )
-        return {'id': cursor.lastrowid, 'authorized_role': selected_role, 'authorized_by': authorized_by}
-
-    @staticmethod
-    def _selected_role(available_approvers):
-        selected_role = next((role for role in ('dueno', 'jefe', 'cajero') if role in available_approvers), None)
-        if selected_role is None:
-            raise BusinessError('Debe estar disponible dueño, jefe o cajero para autorizar.')
-        return selected_role
-
     def product_cost(self, product_id, include_packaging=False):
         rows = self.connection.execute(
             '''SELECT r.quantity, i.unit_cost FROM recipes r JOIN ingredients i ON i.id = r.ingredient_id
@@ -116,9 +96,17 @@ class RestaurantService:
             total += Decimal(self.connection.execute('SELECT unit_cost FROM ingredients WHERE id = ?', ('INS-13',)).fetchone()[0])
         return money(total)
 
-    def menu(self):
+    def menu(self, include_costs=True):
         products = self.connection.execute('SELECT * FROM products ORDER BY id').fetchall()
-        return [dict(row, current_cost=str(self.product_cost(row['id']))) for row in products]
+        result = []
+        for row in products:
+            item = dict(row)
+            if include_costs:
+                item['current_cost'] = str(self.product_cost(row['id']))
+            else:
+                item.pop('official_base_cost', None)
+            result.append(item)
+        return result
 
     def place_order(self, visible_number, service_mode, items, idempotency_key, table_number=None, actor='mesero'):
         if service_mode not in ('mesa', 'para_llevar'):
@@ -211,15 +199,20 @@ class RestaurantService:
         return [dict(row) for row in self.connection.execute('SELECT * FROM inventory_movements WHERE ingredient_id = ? ORDER BY id', (ingredient_id,))]
 
     def record_count(self, ingredient_id, physical_quantity, counted_by):
-        row = self.connection.execute('SELECT stock_quantity FROM ingredients WHERE id = ?', (ingredient_id,)).fetchone()
-        if row is None:
-            raise BusinessError('Insumo inexistente.')
         physical = whole_quantity(physical_quantity, 'El conteo físico', allow_zero=True)
-        with self.connection:
+        self.connection.execute('BEGIN IMMEDIATE')
+        try:
+            row = self.connection.execute('SELECT stock_quantity FROM ingredients WHERE id = ?', (ingredient_id,)).fetchone()
+            if row is None:
+                raise BusinessError('Insumo inexistente.')
             movement_id = self.connection.execute('SELECT COALESCE(MAX(id), 0) FROM inventory_movements WHERE ingredient_id = ?', (ingredient_id,)).fetchone()[0]
             cursor = self.connection.execute('''INSERT INTO counts
                 (ingredient_id, expected_quantity, physical_quantity, counted_by, counted_at, expected_movement_id)
                 VALUES (?, ?, ?, ?, ?, ?)''', (ingredient_id, row['stock_quantity'], physical, counted_by, now(), movement_id))
+            self.connection.execute('COMMIT')
+        except Exception:
+            self.connection.execute('ROLLBACK')
+            raise
         return self.count_detail(cursor.lastrowid)
 
     @staticmethod
@@ -261,10 +254,9 @@ class RestaurantService:
         rows = [self._count_metrics(dict(row)) for row in self.connection.execute(query + ' ORDER BY c.counted_at DESC, c.id DESC', arguments)]
         return [row for row in rows if not difference_type or row['difference_type'] == difference_type]
 
-    def reconcile_count(self, count_id, available_approvers, authorized_by, reason):
+    def reconcile_count(self, count_id, authorized_by, reason):
         if not str(reason).strip():
             raise BusinessError('La conciliación necesita una explicación.')
-        role = self._selected_role(available_approvers)
         self.connection.execute('BEGIN IMMEDIATE')
         try:
             count = self._count_row(count_id)
@@ -296,7 +288,7 @@ class RestaurantService:
                 raise BusinessError('El stock cambió desde el conteo; realiza un nuevo conteo para no corregir datos obsoletos.')
             delta = count['physical_quantity'] - count['expected_quantity']
             self.connection.execute('''INSERT INTO authorizations (action_type, reference_id, authorized_role, authorized_by, reason, created_at)
-                VALUES ('ajuste_inventario', ?, ?, ?, ?, ?)''', (str(count_id), role, authorized_by, reason, now()))
+                VALUES ('ajuste_inventario', ?, 'ADMIN', ?, ?, ?)''', (str(count_id), authorized_by, reason, now()))
             self.connection.execute('UPDATE ingredients SET stock_quantity = ? WHERE id = ?', (count['physical_quantity'], count['ingredient_id']))
             self._movement(count['ingredient_id'], delta, 'ajuste_conteo', 'conteo', str(count_id), reason, authorized_by)
             self.connection.execute('''UPDATE counts SET status = 'conciliado', explanation = ?, reviewed_at = ?, reviewed_by = ? WHERE id = ?''', (reason, now(), authorized_by, count_id))
@@ -304,7 +296,7 @@ class RestaurantService:
         except Exception:
             self.connection.execute('ROLLBACK')
             raise
-        return {'count_id': count_id, 'quantity_delta': delta, 'authorized_role': role, 'authorized_by': authorized_by}
+        return {'count_id': count_id, 'quantity_delta': delta, 'authorized_role': 'ADMIN', 'authorized_by': authorized_by}
 
     def variance_candidates(self):
         return self.count_records(status='pendiente_revision')

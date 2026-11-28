@@ -23,6 +23,8 @@
 - Consultar `docs/FRONTEND-DESIGN-STANDARD.md` antes de cambios visuales; es la referencia de diseño vigente.
 - No realizar pruebas funcionales en localhost; verificarlas solo en el entorno autorizado del hackathon.
 - Usar pruebas focalizadas cuando el bloque las autorice y registrar resultados reales.
+- Consultar `docs/ROLES-AND-PERMISSIONS.md` antes de modificar autenticación, autorización o interfaces por perfil.
+- Cuando se añadan archivos necesarios para ejecución, revisar Dockerfile, .dockerignore y el contenido real de una imagen candidata antes de desplegar.
 
 ## Entrega y cambios externos
 

@@ -69,16 +69,6 @@ class OfficialCaseTest(unittest.TestCase):
         movements = self.service.ingredient_movements('INS-04')
         self.assertEqual(movements[0]['movement_type'], 'merma')
 
-    def test_sensitive_actions_follow_owner_manager_cashier_priority(self):
-        first = self.service.authorize_sensitive_action(
-            'ajuste_inventario', 'count-1', ['cajero', 'jefe'], 'Carla', 'Se verificó el conteo dos veces.'
-        )
-        self.assertEqual(first['authorized_role'], 'jefe')
-        second = self.service.authorize_sensitive_action(
-            'cierre_con_pendientes', 'shift-1', ['cajero'], 'Luis', 'El dueño y jefe están ausentes.'
-        )
-        self.assertEqual(second['authorized_role'], 'cajero')
-
     def test_purchase_replenishes_stock_and_leaves_audit_trail(self):
         purchase = self.service.record_purchase('INS-01', 1000, '0.0600', 'PROV-02', 'FAC-884', 'Ana')
         self.assertEqual(purchase['quantity'], 1000)
@@ -87,12 +77,12 @@ class OfficialCaseTest(unittest.TestCase):
         movement = self.service.ingredient_movements('INS-01')[-1]
         self.assertEqual((movement['movement_type'], movement['reason']), ('compra', 'FAC-884'))
 
-    def test_count_adjustment_requires_priority_authorization(self):
+    def test_count_adjustment_records_admin_authorization(self):
         count = self.service.record_count('INS-01', 2400, 'cocina')
         result = self.service.reconcile_count(
-            count['id'], ['cajero', 'jefe'], 'Marta', 'Se pesó nuevamente la carne con el jefe presente.'
+            count['id'], 'admin_demo', 'Se pesó nuevamente la carne con administración presente.'
         )
-        self.assertEqual((result['quantity_delta'], result['authorized_role']), (-100, 'jefe'))
+        self.assertEqual((result['quantity_delta'], result['authorized_role']), (-100, 'ADMIN'))
         stock = self.connection.execute("SELECT stock_quantity FROM ingredients WHERE id = 'INS-01'").fetchone()[0]
         status = self.connection.execute('SELECT status FROM counts WHERE id = ?', (count['id'],)).fetchone()[0]
         self.assertEqual((stock, status), (2400, 'conciliado'))
